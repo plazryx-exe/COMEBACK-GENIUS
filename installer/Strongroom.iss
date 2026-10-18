@@ -1,5 +1,5 @@
 #define AppName "Strongroom"
-#define AppVersion "0.2.2"
+#define AppVersion "0.2.3"
 
 [Setup]
 AppId={{CFB2B34C-AC03-4FA3-B0B3-B5C38C4EE182}

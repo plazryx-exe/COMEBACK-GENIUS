@@ -7,6 +7,32 @@ internal static class Program
     {
         if (args.Contains("--bridge-smoke")) return BridgeSmoke.Run().GetAwaiter().GetResult();
         if (args.Contains("--app-blocker-smoke")) return AppBlockerSmoke.Run().GetAwaiter().GetResult();
+        if (args.Contains("--website-guard-smoke"))
+        {
+            var state = """{"session":{"endsAt":4102444800000,"status":"SEALED"},"categories":[{"enabled":true,"items":[{"enabled":true,"domain":"promise.org"},{"enabled":false,"domain":"example.com"}]}]}""";
+            var pac = WindowsWebsiteGuard.BuildPac(state);
+            if (!pac.Contains("promise.org") || pac.Contains("example.com") ||
+                !WindowsWebsiteGuard.BuildPac("{}").Contains("DIRECT")) return 1;
+            var folder = Path.Combine(Path.GetTempPath(), "StrongroomWebsiteGuardSmoke", Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var smokeBridge = new BridgeServer(folder, 35338))
+                {
+                    smokeBridge.Start();
+                    smokeBridge.SaveState("""{"commissioned":true,"subjects":[],"categories":[{"enabled":true,"items":[{"enabled":true,"domain":"promise.org"}]}],"browserSettings":{},"session":{"endsAt":4102444800000,"status":"SEALED"}}""");
+                    using var client = new HttpClient();
+                    var served = client.GetStringAsync("http://127.0.0.1:35338/strongroom.pac").GetAwaiter().GetResult();
+                    if (!served.Contains("promise.org") || !served.Contains("PROXY 127.0.0.1:9")) return 1;
+                }
+                return 0;
+            }
+            finally
+            {
+                var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "StrongroomWebsiteGuardSmoke"));
+                if (Path.GetFullPath(folder).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    Directory.Delete(folder, recursive: true);
+            }
+        }
         if (args.Contains("--app-catalog-smoke"))
         {
             var apps = DesktopAppCatalog.Scan();
@@ -32,12 +58,15 @@ internal static class Program
                 MessageBoxIcon.Warning);
         }
         using var appBlocker = new DesktopAppBlocker(bridge.StateJson);
+        using var websiteGuard = new WindowsWebsiteGuard(bridge.StateJson, bridge.IsRunning);
         using var monitor = new DistractionMonitor(bridge.StateJson);
         var preferences = new DesktopPreferences();
         bridge.StateChanged += appBlocker.UpdateState;
+        bridge.StateChanged += websiteGuard.UpdateState;
         bridge.StateChanged += monitor.UpdateState;
-        Application.Run(new MainForm(bridge, appBlocker, monitor, preferences, args.Contains("--background")));
+        Application.Run(new MainForm(bridge, appBlocker, websiteGuard, monitor, preferences, args.Contains("--background")));
         bridge.StateChanged -= appBlocker.UpdateState;
+        bridge.StateChanged -= websiteGuard.UpdateState;
         bridge.StateChanged -= monitor.UpdateState;
         return 0;
     }

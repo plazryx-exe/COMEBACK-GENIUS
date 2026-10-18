@@ -76,7 +76,7 @@ export const seedCategories: BlockCategory[] = [
   category('chat', 'Chat', [['discord', 'Discord Web', 'discord.com'], ['telegram', 'Telegram Web', 'web.telegram.org'], ['whatsapp', 'WhatsApp Web', 'web.whatsapp.com']]),
   category('news', 'News', [['hackernews', 'Hacker News', 'news.ycombinator.com'], ['sports', 'ESPN', 'espn.com']]),
   category('shopping', 'Shopping', [['amazon', 'Amazon', 'amazon.com'], ['amazon-in', 'Amazon India', 'amazon.in'], ['flipkart', 'Flipkart', 'flipkart.com'], ['ebay', 'eBay', 'ebay.com']]),
-  category('custom', 'Custom', []),
+  category('custom', 'Custom', [['promise-org', 'Promise.org', 'promise.org']]),
 ];
 
 export const createInitialState = (): AppState => ({
@@ -84,7 +84,7 @@ export const createInitialState = (): AppState => ({
   subjects: structuredClone(seedSubjects),
   selectedSubjectId: 'maths',
   categories: structuredClone(seedCategories),
-  browserSettings: { hideShorts: true, hideReels: true, youtubeStudyMode: false, hideRecommendations: true, allowedChannels: [] },
+  browserSettings: { blockBrowsers: false, hideShorts: true, hideReels: true, youtubeStudyMode: false, hideRecommendations: true, allowedChannels: [] },
   blockedApps: [],
   appBlockEvents: [],
   durationMin: 45,

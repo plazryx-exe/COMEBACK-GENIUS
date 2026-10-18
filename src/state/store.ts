@@ -20,7 +20,7 @@ export function normalizeState(parsed: Partial<AppState>): AppState {
     const mergedCategories = fallback.categories.map(category => {
       const old = parsed.categories?.find(c => c.id === category.id);
       if (!old) return category;
-      return { ...category, enabled: old.enabled, items: category.items.map(item => ({ ...item, enabled: old.items.find(i => i.id === item.id)?.enabled ?? item.enabled })).concat(category.id === 'custom' ? old.items.filter(i => !!i.domain).map(i => ({ ...i, kind: 'site' as const })) : []) };
+      return { ...category, enabled: old.enabled, items: category.items.map(item => ({ ...item, enabled: old.items.find(i => i.id === item.id)?.enabled ?? item.enabled })).concat(category.id === 'custom' ? old.items.filter(i => !!i.domain && !category.items.some(seed => seed.id === i.id || seed.domain === i.domain)).map(i => ({ ...i, kind: 'site' as const })) : []) };
     });
     const previousSubjects = Array.isArray(parsed.subjects) ? parsed.subjects : [];
     const subjects = fallback.subjects.map(seed => previousSubjects.find(saved => saved.id === seed.id) ?? seed)

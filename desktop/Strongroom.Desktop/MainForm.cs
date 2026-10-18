@@ -9,6 +9,7 @@ internal sealed class MainForm : Form
 {
     private readonly BridgeServer _bridge;
     private readonly DesktopAppBlocker _appBlocker;
+    private readonly WindowsWebsiteGuard _websiteGuard;
     private readonly DistractionMonitor _monitor;
     private readonly DesktopPreferences _preferences;
     private readonly NotifyIcon _tray;
@@ -16,15 +17,17 @@ internal sealed class MainForm : Form
     private bool _exitRequested;
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(21, 23, 26) };
     private readonly System.Windows.Forms.Timer _activityTimer = new() { Interval = 30_000 };
+    private readonly System.Windows.Forms.Timer _websiteTimer = new() { Interval = 5_000 };
     private bool _fullScreen;
     private Rectangle _restoreBounds;
     private FormWindowState _restoreWindowState;
     private FormBorderStyle _restoreBorderStyle;
 
-    public MainForm(BridgeServer bridge, DesktopAppBlocker appBlocker, DistractionMonitor monitor, DesktopPreferences preferences, bool startBackground)
+    public MainForm(BridgeServer bridge, DesktopAppBlocker appBlocker, WindowsWebsiteGuard websiteGuard, DistractionMonitor monitor, DesktopPreferences preferences, bool startBackground)
     {
         _bridge = bridge;
         _appBlocker = appBlocker;
+        _websiteGuard = websiteGuard;
         _monitor = monitor;
         _preferences = preferences;
         _startBackground = startBackground;
@@ -52,10 +55,14 @@ internal sealed class MainForm : Form
         _monitor.StatsChanged += OnDistractionStats;
         _activityTimer.Tick += (_, _) => PostMessage("activity", "idleSeconds", ActivityMonitor.IdleSeconds().ToString());
         _activityTimer.Start();
+        _websiteTimer.Tick += (_, _) => PostMessage("website-guard-status", "status", JsonSerializer.Serialize(_websiteGuard.Status));
+        _websiteTimer.Start();
         FormClosed += (_, _) =>
         {
             _activityTimer.Stop();
             _activityTimer.Dispose();
+            _websiteTimer.Stop();
+            _websiteTimer.Dispose();
             _bridge.RemoteStateReceived -= OnRemoteState;
             _bridge.StatsReceived -= OnStats;
             _bridge.ConnectionChanged -= OnConnection;
@@ -118,6 +125,7 @@ internal sealed class MainForm : Form
                     pairingCode: {{code}},
                     extensionFolder: {{extensionFolder}},
                     bridgeRunning: {{(_bridge.IsRunning ? "true" : "false")}},
+                    websiteGuardStatus: {{JsonSerializer.Serialize(_websiteGuard.Status)}},
                     initialConnected: {{(_bridge.IsConnected ? "true" : "false")}},
                     postState: (state) => window.chrome.webview.postMessage({ type: 'state', state }),
                     clearStats: () => window.chrome.webview.postMessage({ type: 'clear-stats' }),

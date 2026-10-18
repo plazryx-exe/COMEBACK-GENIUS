@@ -9,6 +9,7 @@ export interface Subject { id: string; name: string; color: string; cards: Flash
 export interface BlockItem { id: string; name: string; kind: 'app' | 'site'; enabled: boolean; domain?: string }
 export interface BlockCategory { id: string; name: string; enabled: boolean; items: BlockItem[] }
 export interface BrowserSettings {
+  blockBrowsers: boolean;
   hideShorts: boolean;
   hideReels: boolean;
   youtubeStudyMode: boolean;

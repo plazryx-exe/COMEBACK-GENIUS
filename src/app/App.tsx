@@ -52,6 +52,7 @@ function App() {
   const [distractionStats, setDistractionStats] = useState<DistractionStats>(() => desktopHost()?.initialDistractionStats ?? { byDay: {} });
   const [desktopPreferences, setDesktopPreferences] = useState<DesktopPreferences>(() => ({ startupEnabled: desktopHost()?.startupEnabled ?? false, startupPrompted: desktopHost()?.startupPrompted ?? true, backgroundOnClose: desktopHost()?.backgroundOnClose ?? false }));
   const [bridgeConnected, setBridgeConnected] = useState(desktopHost()?.initialConnected ?? false);
+  const [websiteGuardStatus, setWebsiteGuardStatus] = useState(desktopHost()?.websiteGuardStatus ?? 'Ready');
   const [pairingCode, setPairingCode] = useState(desktopHost()?.pairingCode ?? '');
   const [fullscreen, setFullscreen] = useState(() => { try { return isDesktop && localStorage.getItem('strongroom-fullscreen') === '1'; } catch { return false; } });
   const [storageReady, setStorageReady] = useState(!isExtension);
@@ -112,6 +113,7 @@ function App() {
       if (message.type === 'distraction-stats' && message.stats) setDistractionStats(message.stats);
       if (message.type === 'desktop-preferences') setDesktopPreferences(message.settings);
       if (message.type === 'bridge-status') setBridgeConnected(message.connected);
+      if (message.type === 'website-guard-status') setWebsiteGuardStatus(message.status);
       if (message.type === 'pairing-code') setPairingCode(message.code);
       if (message.type === 'cloud-profile-request') {
         const url = cleanCloudUrl(message.url);
@@ -193,7 +195,7 @@ function App() {
             {screen === 'panel' && !state.session && <Panel state={state} subject={subject} todayMinutes={todayMinutes} browserMinutes={browserMinutes} lastResult={lastResult} dispatch={dispatch} onSubjects={() => navigate('subjects')} onBrowser={() => navigate('browser')} onApps={() => navigate('apps')} onSeal={seal} reducedMotion={reducedMotion} extensionReady={isExtension || bridgeConnected} />}
             {screen === 'panel' && state.session && <Sealed state={state} subject={subject} remaining={remaining} passRemaining={passRemaining} idleSeconds={idleSeconds} reducedMotion={reducedMotion} onBreak={() => setShowBreak(true)} />}
             {screen === 'intercept' && state.session && <Intercept subject={subject} target={interceptTarget} onBack={() => navigate('panel')} onPass={() => { dispatch({ type: 'pass', now: Date.now() }); setScreen('panel'); }} onBreak={() => setShowBreak(true)} />}
-            {screen === 'browser' && <BrowserGuard state={state} stats={browserStats} extensionReady={bridgeConnected} desktopMode={isDesktop} pairingCode={pairingCode} bridgeRunning={desktopHost()?.bridgeRunning ?? false} onCategories={value => dispatch({ type: 'categories', value })} onSettings={value => dispatch({ type: 'browserSettings', value })} />}
+            {screen === 'browser' && <BrowserGuard state={state} stats={browserStats} extensionReady={bridgeConnected} desktopMode={isDesktop} pairingCode={pairingCode} bridgeRunning={desktopHost()?.bridgeRunning ?? false} websiteGuardStatus={websiteGuardStatus} onCategories={value => dispatch({ type: 'categories', value })} onSettings={value => dispatch({ type: 'browserSettings', value })} />}
             {screen === 'apps' && <AppGuard rules={state.blockedApps} events={state.appBlockEvents} onChange={value => dispatch({ type: 'blockedApps', value })} />}
             {screen === 'audio' && <StudyAudio />}
             {screen === 'log' && <Logbook state={state} stats={browserStats} distractionStats={distractionStats} now={now} />}

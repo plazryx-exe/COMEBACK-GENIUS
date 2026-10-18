@@ -43,6 +43,9 @@ internal sealed class DesktopAppBlocker : IDisposable
                             if (rule.TryGetProperty("matchMode", out var mode) && mode.ValueKind == JsonValueKind.String && mode.GetString() == "path") paths.Add(full);
                             else names.Add(Path.GetFileNameWithoutExtension(full));
                         }
+                if (root.TryGetProperty("browserSettings", out var browserSettings) &&
+                    browserSettings.TryGetProperty("blockBrowsers", out var blockBrowsers) && blockBrowsers.ValueKind == JsonValueKind.True)
+                    foreach (var browser in new[] { "chrome", "msedge", "firefox", "brave", "opera", "vivaldi" }) names.Add(browser);
                 if (root.TryGetProperty("session", out var session) && session.ValueKind == JsonValueKind.Object)
                 {
                     if (session.TryGetProperty("endsAt", out var end) && end.TryGetInt64(out var value)) endsAt = value;

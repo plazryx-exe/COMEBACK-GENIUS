@@ -6,6 +6,7 @@ export type DesktopMessage =
   | { type: 'distraction-stats'; stats: DistractionStats }
   | { type: 'desktop-preferences'; settings: DesktopPreferences }
   | { type: 'bridge-status'; connected: boolean }
+  | { type: 'website-guard-status'; status: string }
   | { type: 'pairing-code'; code: string }
   | { type: 'cloud-profile-request'; requestId: string; url: string; deviceKey: string }
   | { type: 'apps'; apps: DesktopAppCandidate[] }
@@ -27,6 +28,7 @@ declare global {
       pairingCode: string;
       extensionFolder: string;
       bridgeRunning: boolean;
+      websiteGuardStatus: string;
       initialConnected: boolean;
       postState: (state: AppState) => void;
       clearStats: () => void;

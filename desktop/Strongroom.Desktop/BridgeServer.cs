@@ -129,7 +129,13 @@ internal sealed class BridgeServer : IDisposable
         {
             if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return Task.CompletedTask; }
             AddExtensionCors(context);
-            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.2" });
+            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.3" });
+        });
+        app.MapGet("/strongroom.pac", context =>
+        {
+            context.Response.Headers.CacheControl = "no-store, max-age=0";
+            context.Response.ContentType = "application/x-ns-proxy-autoconfig";
+            return context.Response.WriteAsync(WindowsWebsiteGuard.BuildPac(StateJson));
         });
         app.Map("/bridge", BridgeAsync);
         app.StartAsync().GetAwaiter().GetResult();
