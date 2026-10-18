@@ -32,9 +32,13 @@ internal static class Program
                 MessageBoxIcon.Warning);
         }
         using var appBlocker = new DesktopAppBlocker(bridge.StateJson);
+        using var monitor = new DistractionMonitor(bridge.StateJson);
+        var preferences = new DesktopPreferences();
         bridge.StateChanged += appBlocker.UpdateState;
-        Application.Run(new MainForm(bridge, appBlocker));
+        bridge.StateChanged += monitor.UpdateState;
+        Application.Run(new MainForm(bridge, appBlocker, monitor, preferences, args.Contains("--background")));
         bridge.StateChanged -= appBlocker.UpdateState;
+        bridge.StateChanged -= monitor.UpdateState;
         return 0;
     }
 }

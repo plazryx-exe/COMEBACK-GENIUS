@@ -1,4 +1,4 @@
-import { AppWindow, BookOpen, ChevronDown, ChevronRight, Globe2, LockKeyhole, NotebookTabs, Settings2, SlidersHorizontal } from 'lucide-react';
+import { AppWindow, BookOpen, ChevronDown, ChevronRight, Globe2, Headphones, LockKeyhole, NotebookTabs, Settings2, SlidersHorizontal } from 'lucide-react';
 import { motion } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
@@ -96,7 +96,7 @@ export function Receipt({ data, animate = true }: { data: ReceiptData; animate?:
 
 export function TabKeys({ screen, onNavigate, sealed }: { screen: Screen; onNavigate: (screen: Screen) => void; sealed: boolean }) {
   const tabs: { id: Screen; label: string; icon: typeof SlidersHorizontal }[] = [
-    { id: 'panel', label: 'PANEL', icon: SlidersHorizontal }, { id: 'apps', label: 'APPS', icon: AppWindow }, { id: 'browser', label: 'BROWSER', icon: Globe2 }, { id: 'log', label: 'INSIGHTS', icon: NotebookTabs }, { id: 'subjects', label: 'SUBJECTS', icon: BookOpen }, { id: 'settings', label: 'SETTINGS', icon: Settings2 },
+    { id: 'panel', label: 'PANEL', icon: SlidersHorizontal }, { id: 'apps', label: 'APPS', icon: AppWindow }, { id: 'browser', label: 'BROWSER', icon: Globe2 }, { id: 'audio', label: 'AUDIO', icon: Headphones }, { id: 'log', label: 'ANALYTICS', icon: NotebookTabs }, { id: 'subjects', label: 'SUBJECTS', icon: BookOpen }, { id: 'settings', label: 'SETTINGS', icon: Settings2 },
   ];
   return <nav className="tab-keys" aria-label="Main navigation">{tabs.map(tab => {
     const Icon = tab.icon;

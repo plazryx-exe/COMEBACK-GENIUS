@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+const interval = globalThis.setInterval;
+globalThis.setInterval = (callback, delay) => {
+  const timer = interval(callback, delay);
+  timer.unref();
+  return timer;
+};
+
 const listeners = {};
 const tabs = [
   { id: 1, url: 'https://www.youtube.com/shorts/example' },
@@ -19,6 +26,7 @@ const data = { strongroomState: state };
 let installedRules = [];
 let accessLevel = '';
 const redirects = [];
+const opened = [];
 globalThis.chrome = {
   storage: {
     local: {
@@ -42,6 +50,7 @@ globalThis.chrome = {
   tabs: {
     query: async () => tabs,
     update: async (id, value) => { redirects.push({ id, url: value.url }); },
+    create: async value => { opened.push(value.url); },
     sendMessage: async () => {},
   },
   runtime: {
@@ -67,19 +76,49 @@ assert.ok(redirects.every(item => item.url.endsWith('/blocked.html')));
 const send = message => new Promise(resolve => {
   assert.equal(listeners.message(message, {}, resolve), true);
 });
-assert.deepEqual(await send({ type: 'STRONGROOM_STATUS' }), { active: true, rules: installedRules.length });
+const ready = await send({ type: 'STRONGROOM_STATUS' });
+assert.equal(ready.active, true);
+assert.equal(ready.rules, installedRules.length);
+assert.equal(ready.connected, false);
+assert.equal(ready.paired, false);
 assert.deepEqual(await send({ type: 'STRONGROOM_SYNC' }), { ok: true });
+assert.deepEqual(await send({ type: 'STRONGROOM_TEST' }), { ok: true });
+assert.deepEqual(opened, ['https://example.com/strongroom-check']);
+assert.ok(installedRules.some(rule => rule.id === 900000));
 
 const oldState = data.strongroomState;
 const passState = { ...oldState, session: { ...oldState.session, status: 'PASS_ACTIVE', passUntil: Date.now() + 300000 } };
 data.strongroomState = passState;
 listeners.storage({ strongroomState: { oldValue: oldState, newValue: passState } }, 'local');
 await new Promise(resolve => setTimeout(resolve, 50));
-assert.equal(installedRules.length, 0);
-assert.deepEqual(await send({ type: 'STRONGROOM_STATUS' }), { active: false, rules: 0 });
+assert.deepEqual(installedRules.map(rule => rule.id), [900000]);
+const pass = await send({ type: 'STRONGROOM_STATUS' });
+assert.equal(pass.active, false);
+assert.equal(pass.rules, 0);
+
+let socketOpened = false;
+globalThis.fetch = async url => {
+  assert.equal(url, 'http://127.0.0.1:35327/pair');
+  return { ok: true, json: async () => ({ token: 'local-token' }) };
+};
+globalThis.WebSocket = class {
+  static OPEN = 1;
+  readyState = 0;
+  constructor(url) {
+    assert.equal(url, 'ws://127.0.0.1:35327/bridge?token=local-token');
+    setTimeout(() => { this.readyState = 1; socketOpened = true; this.onopen(); }, 20);
+  }
+  send() {}
+  close() { this.readyState = 3; this.onclose?.(); }
+};
+const pairing = send({ type: 'STRONGROOM_PAIR', code: '123456', state });
+assert.equal(socketOpened, false);
+assert.deepEqual(await pairing, { ok: true });
+assert.equal(socketOpened, true);
+assert.equal((await send({ type: 'STRONGROOM_STATUS' })).connected, true);
 
 const manifest = JSON.parse(await readFile('dist/manifest.json', 'utf8'));
 assert.equal(manifest.background.service_worker, 'background.js');
 assert.equal(manifest.content_scripts[0].js[0], 'content.js');
 assert.doesNotMatch(await readFile('dist/content.js', 'utf8'), /^import\s/m);
-console.log('Extension rule sync, status check, existing-tab redirects, pass, and package checks passed.');
+console.log('Extension rule sync, verified WebSocket pairing, test block, redirects, pass, and package checks passed.');

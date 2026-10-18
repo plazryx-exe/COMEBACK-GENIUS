@@ -29,6 +29,13 @@ internal static class BridgeSmoke
                 !preflightResponse.Headers.TryGetValues("Access-Control-Allow-Origin", out var allowed) ||
                 allowed.Single() != Origin) throw new Exception("Extension preflight failed.");
 
+            using var healthRequest = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{SmokePort}/health");
+            healthRequest.Headers.TryAddWithoutValidation("Origin", Origin);
+            var health = await http.SendAsync(healthRequest);
+            if (health.StatusCode != HttpStatusCode.OK ||
+                !health.Headers.TryGetValues("Access-Control-Allow-Origin", out var healthAllowed) ||
+                healthAllowed.Single() != Origin) throw new Exception("Extension health check failed.");
+
             var wrongCode = await PairAsync(http, "000000", Origin);
             if (wrongCode.StatusCode != HttpStatusCode.Unauthorized) throw new Exception("Wrong code was accepted.");
 

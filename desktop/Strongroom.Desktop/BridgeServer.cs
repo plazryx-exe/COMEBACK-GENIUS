@@ -75,6 +75,12 @@ internal sealed class BridgeServer : IDisposable
             return Task.CompletedTask;
         });
         app.MapPost("/pair", PairAsync);
+        app.MapGet("/health", context =>
+        {
+            if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return Task.CompletedTask; }
+            AddExtensionCors(context);
+            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.0" });
+        });
         app.Map("/bridge", BridgeAsync);
         app.StartAsync().GetAwaiter().GetResult();
         _app = app;

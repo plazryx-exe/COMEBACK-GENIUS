@@ -1,7 +1,7 @@
 export type Strictness = 'LATCH' | 'DEADBOLT' | 'VAULT';
 export type ThemeChoice = 'dark' | 'light' | 'auto';
 export type FaceplateChoice = 'graphite' | 'brass' | 'carbon' | 'signal';
-export type Screen = 'panel' | 'apps' | 'browser' | 'log' | 'settings' | 'subjects' | 'intercept';
+export type Screen = 'panel' | 'apps' | 'browser' | 'audio' | 'log' | 'settings' | 'subjects' | 'intercept';
 export type SessionStatus = 'SEALED' | 'PASS_ACTIVE';
 
 export interface Flashcard { id: string; front: string; back: string }
@@ -19,6 +19,8 @@ export interface BrowserStats {
   byDay: Record<string, Record<string, number>>;
   sampledAt: number | null;
 }
+export interface DistractionStats { byDay: Record<string, Record<string, number>> }
+export interface DesktopPreferences { startupEnabled: boolean; startupPrompted: boolean; backgroundOnClose: boolean }
 export interface DesktopAppRule { name: string; path: string; enabled: boolean; matchMode: 'name' | 'path' }
 export interface DesktopAppCandidate { name: string; path: string; running: boolean; source: string }
 export interface DesktopAppBlockEvent { name: string; at: number }

@@ -2,9 +2,9 @@
 
 STRONGROOM is a Windows study app. Open `Strongroom.exe` like any other application. It has a full-size PC interface for focus sessions, subjects, flashcards, study statistics, Windows app blocking, and a local browser guard. The app still works without an account. An optional Cloudflare profile adds online stats, a parent link, ranks, a shared leaderboard, and adult study rooms.
 
-## Open the Windows app
+## Install the Windows app
 
-The latest ready-to-run release is at `release\Strongroom-Windows-x64-Cloud\Strongroom.exe`. Keep the `web` folder beside the EXE. Or extract `release\Strongroom-Windows-x64-Cloud.zip` and run the EXE inside. Windows needs the Microsoft Edge WebView2 Runtime, which is normally installed already.
+Run `release\Strongroom-Setup-x64.exe` for the branded Windows installer. It creates a Start Menu entry and an uninstall entry in Windows Settings. It also bundles the Chrome extension files. For a portable copy, extract `release\Strongroom-Windows-x64-Cloud.zip` and keep the `web` folder beside the EXE. Setup includes the Microsoft Edge WebView2 Runtime bootstrapper if needed.
 
 Choose your subjects and browser targets, set a timer, lift the safety cover, then hold the seal button. Sessions and receipts are saved locally under `%LOCALAPPDATA%\Strongroom`. Use the header button or F11 for fullscreen; Escape restores the window.
 
@@ -12,13 +12,15 @@ Choose your subjects and browser targets, set a timer, lift the safety cover, th
 
 Open **Apps** in the EXE and select **Scan My PC**. STRONGROOM finds open programs, background game processes, Start Menu shortcuts, and registered application paths. Search for a name such as Roblox and press **+ Add**. If scanning misses an app, **Browse for EXE** opens a Windows file picker. The default **Include updated copies** switch matches the EXE name across updated install folders; turn it off to match only the selected file path. Armed apps close when a seal starts and if reopened during it. They can run during a five-minute pass or after the seal ends. The Apps screen also counts blocked attempts. A real blocked-app attempt opens the study intercept screen, where three correct flashcards can grant a pass.
 
-Save any work in selected apps before sealing. The guard asks an app to close, then forces it closed if it stays open; unsaved work in that app can be lost. Native blocking works only in your Windows session while STRONGROOM.exe is running. It cannot stop you from closing or uninstalling STRONGROOM, and it does not require administrator access.
+Save any work in selected apps before sealing. The guard asks an app to close, then forces it closed if it stays open; unsaved work in that app can be lost. Native blocking works only in your Windows session while STRONGROOM.exe is running. Closing the window leaves it in the tray by default. Strongroom asks before enabling Windows startup, and both background and startup settings can be changed later. This is an app-level guard, not tamper-proof Windows protection, and it does not require administrator access.
 
 ## Turn on browser blocking
 
-The Windows app controls sessions. A small companion extension applies website rules inside Chrome or Edge. The exact extension folder for this release is `C:\Dev\COMEBACK GENIUS\release\Strongroom-Windows-x64-Cloud\web`. In the browser, open `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select that `web` folder. The EXE's **Browser** screen also shows the path and has an **Open extension folder** button.
+The Windows app controls sessions. A companion extension applies website rules in Chrome. Setup places its files in `%LOCALAPPDATA%\Programs\Strongroom\web`; Chrome requires you to add it. In the EXE's **Browser** screen, press **Open Chrome Extensions** and **Open Bundled Files**, turn on **Developer mode** in Chrome, choose **Load unpacked**, and select the opened `web` folder. No command or typed path is needed. The same extension is available as `release\Strongroom-Chrome-Extension-v0.2.0.zip` for packaging and later Web Store submission. It is not yet published in the Web Store.
 
-Open the extension's STRONGROOM dashboard. Its first screen asks for the six-digit pairing code shown on the Windows app's **Browser** screen. You can also use the extension alone. Once paired, the Browser screen has a **Check Extension** control that reports whether rules are active. Keep the app open for live sync. Pairing and statistics travel only over `127.0.0.1` on this PC. The extension keeps its last rules if the EXE is closed. Reload the extension after installing a new release.
+Open the extension's STRONGROOM dashboard. Its first screen asks for the six-digit pairing code shown on the Windows app's **Browser** screen. Chrome may ask you to allow local access. After connecting, choose **Check Connection** and **Test Blocking** in the extension. Pairing and browser statistics travel only over `127.0.0.1` on this PC. The extension keeps its last rules if the EXE is closed and reconnects after a restart. Reload the extension in Chrome after updating the bundled files.
+
+The **Analytics** tab compares completed study minutes with sampled distraction minutes. The extension samples the foreground Chrome tab about once a minute while the PC is active. The Windows app samples known or selected distracting foreground programs every 30 seconds while it runs in the tray. Both logs stay local. **Audio** offers selected instrumental links on Spotify; Spotify controls playback and Strongroom cannot inspect every recommendation for lyrics.
 
 The **Settings** screen lets you choose a faceplate, display density, theme, and custom instrument-light color. These choices are saved locally.
 
@@ -47,7 +49,7 @@ npm install
 powershell -ExecutionPolicy Bypass -File .\scripts\build-desktop.ps1 -ReleaseName Strongroom-Windows-x64-Cloud
 ```
 
-The script builds the UI, publishes a self-contained Windows x64 EXE, and creates the portable ZIP. For UI development, `npm run dev` opens a browser preview. The preview does not block websites.
+The script builds the UI, publishes a self-contained Windows x64 EXE, and creates the portable ZIP. Run `powershell -ExecutionPolicy Bypass -File .\scripts\build-installer.ps1` to create Setup and the Chrome extension ZIP. For UI development, `npm run dev` opens a browser preview. The preview does not block websites.
 
 To publish the website after changing it, run `npx wrangler d1 execute strongroom-community --remote --file site/schema.sql --config site/wrangler.jsonc` and `npx wrangler deploy --config site/wrangler.jsonc`. From the `site` directory, omit the `site/` prefixes. The D1 database ID is already configured. Run `node scripts/site-smoke.mjs` against a local `npx wrangler dev --local --port 8791` instance to check the account and sync flows without creating public test profiles.
 

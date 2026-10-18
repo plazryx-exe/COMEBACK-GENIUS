@@ -1,5 +1,5 @@
 #define AppName "Strongroom"
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
 
 [Setup]
 AppId={{CFB2B34C-AC03-4FA3-B0B3-B5C38C4EE182}
@@ -16,7 +16,12 @@ UninstallDisplayName=Strongroom
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 MinVersion=10.0
-WizardStyle=modern
+WizardStyle=modern dark polar includetitlebar
+WizardSizePercent=135
+WizardImageFile=branding\wizard.png
+WizardSmallImageFile=branding\badge.png
+DisableWelcomePage=no
+AppComments=Local study guard with optional Chrome extension and community profile
 SetupIconFile=..\desktop\Strongroom.Desktop\strongroom.ico
 OutputDir=..\release
 OutputBaseFilename=Strongroom-Setup-x64
@@ -42,6 +47,12 @@ Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "
 
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing the Microsoft WebView2 Runtime..."; Flags: waituntilterminated; Check: not WebView2Present
+Filename: "{app}\Strongroom.exe"; Description: "Launch Strongroom and set up Chrome"; Flags: nowait postinstall skipifsilent
+
+[Messages]
+WelcomeLabel1=Welcome to STRONGROOM
+WelcomeLabel2=Install your personal focus instrument. The Windows guard runs locally; Chrome blocking needs one additional extension step in the app's Browser screen.
+BeveledLabel=STRONGROOM / PERSONAL FOCUS INSTRUMENT
 
 [Code]
 const

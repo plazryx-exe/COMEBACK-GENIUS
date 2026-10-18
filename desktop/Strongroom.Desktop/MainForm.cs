@@ -9,6 +9,11 @@ internal sealed class MainForm : Form
 {
     private readonly BridgeServer _bridge;
     private readonly DesktopAppBlocker _appBlocker;
+    private readonly DistractionMonitor _monitor;
+    private readonly DesktopPreferences _preferences;
+    private readonly NotifyIcon _tray;
+    private readonly bool _startBackground;
+    private bool _exitRequested;
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(21, 23, 26) };
     private readonly System.Windows.Forms.Timer _activityTimer = new() { Interval = 30_000 };
     private bool _fullScreen;
@@ -16,22 +21,33 @@ internal sealed class MainForm : Form
     private FormWindowState _restoreWindowState;
     private FormBorderStyle _restoreBorderStyle;
 
-    public MainForm(BridgeServer bridge, DesktopAppBlocker appBlocker)
+    public MainForm(BridgeServer bridge, DesktopAppBlocker appBlocker, DistractionMonitor monitor, DesktopPreferences preferences, bool startBackground)
     {
         _bridge = bridge;
         _appBlocker = appBlocker;
+        _monitor = monitor;
+        _preferences = preferences;
+        _startBackground = startBackground;
         Text = "STRONGROOM — Lock the world out. Study in.";
         MinimumSize = new Size(1024, 720);
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
         BackColor = Color.FromArgb(21, 23, 26);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        _tray = new NotifyIcon { Icon = Icon, Text = "Strongroom is monitoring locally", Visible = true };
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Open Strongroom", null, (_, _) => ShowFromTray());
+        menu.Items.Add("Exit Strongroom", null, (_, _) => ExitFromTray());
+        _tray.ContextMenuStrip = menu;
+        _tray.DoubleClick += (_, _) => ShowFromTray();
         Controls.Add(_webView);
-        Shown += async (_, _) => await InitializeWebViewAsync();
+        Shown += async (_, _) => { await InitializeWebViewAsync(); if (_startBackground) HideToTray(); };
+        FormClosing += OnFormClosing;
         _bridge.RemoteStateReceived += OnRemoteState;
         _bridge.StatsReceived += OnStats;
         _bridge.ConnectionChanged += OnConnection;
         _appBlocker.AppBlocked += OnAppBlocked;
+        _monitor.StatsChanged += OnDistractionStats;
         _activityTimer.Tick += (_, _) => PostMessage("activity", "idleSeconds", ActivityMonitor.IdleSeconds().ToString());
         _activityTimer.Start();
         FormClosed += (_, _) =>
@@ -42,6 +58,10 @@ internal sealed class MainForm : Form
             _bridge.StatsReceived -= OnStats;
             _bridge.ConnectionChanged -= OnConnection;
             _appBlocker.AppBlocked -= OnAppBlocked;
+            _monitor.StatsChanged -= OnDistractionStats;
+            _tray.Visible = false;
+            _tray.Dispose();
+            menu.Dispose();
         };
     }
 
@@ -79,6 +99,7 @@ internal sealed class MainForm : Form
             core.WebMessageReceived += OnWebMessage;
             var state = _bridge.StateJson ?? "null";
             var stats = _bridge.StatsJson ?? "null";
+            var distractionStats = _monitor.StatsJson;
             var code = JsonSerializer.Serialize(_bridge.PairingCode);
             var extensionFolder = JsonSerializer.Serialize(webFolder);
             var script = $$"""
@@ -86,6 +107,10 @@ internal sealed class MainForm : Form
                   value: {
                     initialState: {{state}},
                     initialStats: {{stats}},
+                    initialDistractionStats: {{distractionStats}},
+                    startupEnabled: {{(_preferences.StartupEnabled ? "true" : "false")}},
+                    startupPrompted: {{(_preferences.StartupPrompted ? "true" : "false")}},
+                    backgroundOnClose: {{(_preferences.BackgroundOnClose ? "true" : "false")}},
                     pairingCode: {{code}},
                     extensionFolder: {{extensionFolder}},
                     bridgeRunning: {{(_bridge.IsRunning ? "true" : "false")}},
@@ -96,6 +121,10 @@ internal sealed class MainForm : Form
                     chooseApp: () => window.chrome.webview.postMessage({ type: 'choose-app' }),
                     setFullscreen: (enabled) => window.chrome.webview.postMessage({ type: 'set-fullscreen', enabled }),
                     openExtensionFolder: () => window.chrome.webview.postMessage({ type: 'open-extension-folder' }),
+                    openChromeExtensions: () => window.chrome.webview.postMessage({ type: 'open-chrome-extensions' }),
+                    setStartupEnabled: (enabled) => window.chrome.webview.postMessage({ type: 'startup-enabled', enabled }),
+                    setStartupPrompted: () => window.chrome.webview.postMessage({ type: 'startup-prompted' }),
+                    setBackgroundOnClose: (enabled) => window.chrome.webview.postMessage({ type: 'background-on-close', enabled }),
                     listen: (handler) => {
                       const wrapped = (event) => handler(event.data);
                       window.chrome.webview.addEventListener('message', wrapped);
@@ -138,6 +167,34 @@ internal sealed class MainForm : Form
                 var folder = Path.Combine(AppContext.BaseDirectory, "web");
                 if (Directory.Exists(folder)) Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
             }
+            if (root.TryGetProperty("type", out type) && type.GetString() == "open-chrome-extensions")
+            {
+                var chrome = new[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe")
+                }.FirstOrDefault(File.Exists);
+                if (chrome is not null) Process.Start(new ProcessStartInfo(chrome, "chrome://extensions") { UseShellExecute = true });
+                else MessageBox.Show("Chrome was not found. Install Chrome, then reopen Browser Setup.", "Chrome unavailable", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            if (root.TryGetProperty("type", out type) && type.GetString() == "startup-enabled" &&
+                root.TryGetProperty("enabled", out var startup) && startup.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                try { _preferences.SetStartupEnabled(startup.GetBoolean()); PostPreferences(); }
+                catch (Exception error) { PostMessage("app-error", "message", JsonSerializer.Serialize($"Windows startup setting failed: {error.Message}")); }
+            }
+            if (root.TryGetProperty("type", out type) && type.GetString() == "startup-prompted")
+            {
+                _preferences.SetStartupPrompted();
+                PostPreferences();
+            }
+            if (root.TryGetProperty("type", out type) && type.GetString() == "background-on-close" &&
+                root.TryGetProperty("enabled", out var background) && background.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                _preferences.SetBackgroundOnClose(background.GetBoolean());
+                PostPreferences();
+            }
             if (root.TryGetProperty("type", out type) && type.GetString() == "set-fullscreen" &&
                 root.TryGetProperty("enabled", out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 SetFullScreen(enabled.GetBoolean());
@@ -178,6 +235,60 @@ internal sealed class MainForm : Form
     private void OnStats(string json) => PostMessage("stats", "stats", json);
     private void OnConnection(bool connected) => PostMessage("bridge-status", "connected", connected ? "true" : "false");
     private void OnAppBlocked(string name) => PostMessage("app-blocked", "event", JsonSerializer.Serialize(new { name, at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }));
+    private void OnDistractionStats(string json) => PostMessage("distraction-stats", "stats", json);
+    private void PostPreferences() => PostMessage("desktop-preferences", "settings", JsonSerializer.Serialize(new
+    {
+        startupEnabled = _preferences.StartupEnabled,
+        startupPrompted = _preferences.StartupPrompted,
+        backgroundOnClose = _preferences.BackgroundOnClose
+    }));
+
+    private void HideToTray()
+    {
+        Hide();
+        ShowInTaskbar = false;
+    }
+
+    private void ShowFromTray()
+    {
+        ShowInTaskbar = true;
+        Show();
+        WindowState = FormWindowState.Maximized;
+        Activate();
+    }
+
+    private bool HasActiveSeal()
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(_bridge.StateJson ?? "null");
+            return doc.RootElement.TryGetProperty("session", out var session) && session.ValueKind == JsonValueKind.Object &&
+                session.TryGetProperty("endsAt", out var end) && end.GetInt64() > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
+        catch { return false; }
+    }
+
+    private void ExitFromTray()
+    {
+        if (HasActiveSeal())
+        {
+            ShowFromTray();
+            MessageBox.Show("A study seal is active. Use Break Seal or wait for the timer before exiting.", "Strongroom is sealed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        _exitRequested = true;
+        Close();
+    }
+
+    private void OnFormClosing(object? sender, FormClosingEventArgs args)
+    {
+        if (args.CloseReason == CloseReason.WindowsShutDown) return;
+        if (!_exitRequested && (_preferences.BackgroundOnClose || HasActiveSeal()))
+        {
+            args.Cancel = true;
+            HideToTray();
+        }
+    }
 
     private void SetFullScreen(bool enabled)
     {

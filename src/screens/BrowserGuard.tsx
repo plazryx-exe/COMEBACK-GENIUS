@@ -1,13 +1,16 @@
-import { useState } from 'react';
-import { Globe2, LockKeyhole, MonitorCheck, Radio, Youtube } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ExternalLink, Globe2, LockKeyhole, MonitorCheck, Radio, Youtube } from 'lucide-react';
 import { Plate, ToggleRack } from '../components/Hardware';
 import { desktopHost } from '../services/desktop';
+import { checkWindowsConnection } from '../services/loopback';
 import type { AppState, BlockCategory, BrowserSettings, BrowserStats } from '../state/types';
 
 const todayKey = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
+
+type GuardStatus = { active: boolean; rules: number; appOnline: boolean; paired: boolean; connected: boolean; connecting: boolean; error?: string };
 
 export function BrowserGuard({ state, stats, extensionReady, desktopMode, pairingCode, bridgeRunning, onCategories, onSettings }: {
   state: AppState;
@@ -23,6 +26,24 @@ export function BrowserGuard({ state, stats, extensionReady, desktopMode, pairin
   const [enteredCode, setEnteredCode] = useState('');
   const [pairStatus, setPairStatus] = useState('');
   const [guardStatus, setGuardStatus] = useState('');
+  const [liveStatus, setLiveStatus] = useState<GuardStatus | null>(null);
+  const inExtension = !desktopMode && typeof chrome !== 'undefined' && !!chrome.runtime?.id;
+  useEffect(() => {
+    if (!inExtension) return;
+    let mounted = true;
+    const refresh = async () => {
+      try {
+        const result = await chrome.runtime.sendMessage({ type: 'STRONGROOM_STATUS' }) as GuardStatus;
+        if (mounted) setLiveStatus(result);
+      } catch { if (mounted) setLiveStatus(null); }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 10000);
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, [inExtension]);
+  const connectionLabel = desktopMode ? extensionReady ? 'CHROME CONNECTED · LOCAL BRIDGE ACTIVE' : bridgeRunning ? 'CHROME NOT CONNECTED YET' : 'LOCAL BRIDGE OFFLINE · RESTART STRONGROOM'
+    : liveStatus?.connected ? liveStatus.active && liveStatus.rules > 0 ? `CONNECTED · ${liveStatus.rules} WEBSITE RULES ACTIVE` : 'CONNECTED · RULES ARM DURING A SEAL'
+    : liveStatus?.connecting ? 'CONNECTING TO WINDOWS APP…' : liveStatus?.paired ? 'DISCONNECTED · CHECK THE APP AND CODE' : 'NOT PAIRED · ENTER THE CODE BELOW';
   const today = stats.byDay[todayKey()] ?? {};
   const topSites = Object.entries(today).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const trackedToday = Object.values(today).reduce((sum, minutes) => sum + minutes, 0);
@@ -50,27 +71,40 @@ export function BrowserGuard({ state, stats, extensionReady, desktopMode, pairin
   const pairDesktop = async () => {
     if (!/^\d{6}$/.test(enteredCode)) { setPairStatus('Enter the six-digit code shown in the Windows app.'); return; }
     setPairStatus('CONNECTING TO WINDOWS APP…');
+    const healthError = await checkWindowsConnection();
+    if (healthError) { setPairStatus(healthError); return; }
     try {
       const result = await chrome.runtime.sendMessage({ type: 'STRONGROOM_PAIR', code: enteredCode, state });
       setPairStatus(result?.ok ? 'WINDOWS APP CONNECTED' : result?.error ?? 'Could not connect. Keep the EXE open and check the code.');
+      if (result?.ok) setLiveStatus(await chrome.runtime.sendMessage({ type: 'STRONGROOM_STATUS' }));
     } catch { setPairStatus('Could not connect. Keep the EXE open and check the code.'); }
   };
   const checkGuard = async () => {
+    const healthError = await checkWindowsConnection();
+    if (healthError) { setGuardStatus(healthError); return; }
     try {
-      const result = await chrome.runtime.sendMessage({ type: 'STRONGROOM_STATUS' }) as { active?: boolean; rules?: number; error?: string };
-      setGuardStatus(result?.error ? `GUARD ERROR: ${result.error}` : result?.active ? `ACTIVE · ${result.rules ?? 0} WEBSITE RULES` : 'READY · SEAL A SESSION TO ACTIVATE RULES');
+      const result = await chrome.runtime.sendMessage({ type: 'STRONGROOM_STATUS' }) as GuardStatus;
+      setLiveStatus(result);
+      setGuardStatus(result?.error && !result.connected ? result.error : result?.active ? `ACTIVE · ${result.rules ?? 0} WEBSITE RULES` : 'READY · SEAL A SESSION TO ACTIVATE YOUR BLOCKLIST');
     } catch { setGuardStatus('EXTENSION UNAVAILABLE · RELOAD IT IN CHROME'); }
+  };
+  const testBlocking = async () => {
+    setGuardStatus('OPENING A TEST SITE…');
+    try {
+      const result = await chrome.runtime.sendMessage({ type: 'STRONGROOM_TEST' }) as { ok: boolean; error?: string };
+      setGuardStatus(result.ok ? 'TEST OPENED · CHROME SHOULD SHOW A BLOCKED PAGE' : result.error ?? 'Test failed. Reload the extension and retry.');
+    } catch { setGuardStatus('TEST FAILED · RELOAD THE EXTENSION AND RETRY'); }
   };
   return <div className="browser-screen">
     <div className="screen-index"><span>02 / BROWSER GUARD</span><span className="serial">LOCAL EXTENSION</span></div>
     <div className="browser-hero">
-      <Plate className="browser-status"><div className="eyebrow"><Radio size={15} /> BROWSER CIRCUIT</div><h1>THE WEB,<br />ON YOUR TERMS.</h1><p>Selected sites stay closed while you study. Shorts and Reels can be blocked without closing all of YouTube or Instagram.</p><div className={extensionReady ? 'extension-state connected' : 'extension-state'}><span className={extensionReady ? 'led led-ok' : 'led'} />{extensionReady ? 'EXTENSION INSTALLED · RULES LIVE DURING A SEAL' : 'PREVIEW MODE · LOAD THE EXTENSION TO BLOCK SITES'}</div></Plate>
+      <Plate className="browser-status"><div className="eyebrow"><Radio size={15} /> BROWSER CIRCUIT</div><h1>THE WEB,<br />ON YOUR TERMS.</h1><p>Selected sites stay closed while you study. Shorts and Reels can be blocked without closing all of YouTube or Instagram.</p><div className={extensionReady || liveStatus?.connected ? 'extension-state connected' : 'extension-state'}><span className={extensionReady || liveStatus?.connected ? 'led led-ok' : 'led'} />{connectionLabel}</div></Plate>
       <Plate className="browser-meter"><div className="section-heading"><span>GUARD READOUT</span><span className="hint">THIS DEVICE</span></div><div className="browser-metrics"><div><strong>{armed}</strong><span>WEB TARGETS ARMED</span></div><div><strong>{trackedToday}</strong><span>MINUTES SAMPLED TODAY</span></div><div><strong>{state.session ? 'SEALED' : 'OPEN'}</strong><span>SESSION STATE</span></div></div><p className="microcopy">Browser use is sampled once per minute while Chrome is in focus. It is stored on this PC only.</p></Plate>
     </div>
-    {desktopMode && <Plate className="pair-plate"><div><div className="eyebrow">CONNECT YOUR BROWSER</div><h2>ONE APP. ONE SEAL.</h2><p>Load the companion extension in Chrome or Edge. Open its Browser Guard screen and enter this code once. Your rules and statistics will sync locally.</p></div><div className="pair-code"><span>PAIRING CODE</span><strong>{bridgeRunning ? pairingCode : 'OFFLINE'}</strong><small>{extensionReady ? 'BROWSER CONNECTED' : 'KEEP THIS APP OPEN WHILE PAIRING'}</small></div></Plate>}
-    {desktopMode && <Plate className="extension-install"><div><div className="eyebrow">CHROME EXTENSION FILES</div><h2>INSTALL THE GUARD.</h2><p className="microcopy">1. Open <strong>chrome://extensions</strong> in Chrome. 2. Turn on Developer mode. 3. Choose Load unpacked and select this folder:</p><code>{desktopHost()?.extensionFolder}</code><p className="microcopy">After updating STRONGROOM, choose Reload on the extension card. Then use the pairing code above.</p></div><button className="secondary-button" onClick={() => desktopHost()?.openExtensionFolder()}>OPEN EXTENSION FOLDER</button></Plate>}
-    {!desktopMode && typeof chrome !== 'undefined' && !!chrome.runtime?.id && <Plate className="pair-plate"><div><div className="eyebrow">WINDOWS APP CONNECTION</div><h2>PAIR THE EXE.</h2><p>Open STRONGROOM.exe and enter its six-digit code here. The extension will use the app's session settings and send local browser statistics back.</p></div><div className="pair-entry"><input className="instrument-input" aria-label="Windows app pairing code" inputMode="numeric" maxLength={6} placeholder="6-DIGIT CODE" value={enteredCode} onChange={event => setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))} onKeyDown={event => { if (event.key === 'Enter') void pairDesktop(); }} /><button className="primary-button" onClick={() => void pairDesktop()}>PAIR WINDOWS APP</button><span role="status">{pairStatus}</span></div></Plate>}
-    {!desktopMode && typeof chrome !== 'undefined' && !!chrome.runtime?.id && <Plate className="extension-diagnostic"><div><div className="eyebrow">CHROME GUARD CHECK</div><p>Verify the extension has installed its website rules. A focus seal must be active for blocking to begin.</p><span role="status">{guardStatus}</span></div><button className="secondary-button" onClick={() => void checkGuard()}>CHECK EXTENSION</button></Plate>}
+    {desktopMode && <Plate className="pair-plate"><div><div className="eyebrow">CONNECT YOUR BROWSER</div><h2>ONE APP. ONE SEAL.</h2><p>Complete the four steps below. Chrome requires one manual confirmation to add the bundled extension. The connection stays on this PC.</p></div><div className="pair-code"><span>PAIRING CODE</span><strong>{bridgeRunning ? pairingCode : 'OFFLINE'}</strong><small>{extensionReady ? 'BROWSER CONNECTED' : 'KEEP THIS APP OPEN WHILE PAIRING'}</small></div></Plate>}
+    {desktopMode && <Plate className="extension-install browser-guide"><div className="eyebrow">BROWSER SETUP / CHROME</div><h2>INSTALL. CONNECT. CHECK.</h2><div className="guide-steps"><div><b>01</b><span><strong>INSTALL EXTENSION</strong><small>Open Chrome Extensions and the bundled files. Turn on Developer mode, choose Load unpacked, then select the opened web folder.</small></span><div className="guide-actions"><button className="secondary-button" onClick={() => desktopHost()?.openChromeExtensions()}>OPEN CHROME EXTENSIONS <ExternalLink size={15} /></button><button className="secondary-button" onClick={() => desktopHost()?.openExtensionFolder()}>OPEN BUNDLED FILES</button></div></div><div><b>02</b><span><strong>OPEN EXTENSION</strong><small>In Chrome, click the STRONGROOM toolbar icon. If it is hidden, pin it from Chrome's Extensions menu.</small></span></div><div><b>03</b><span><strong>CONNECT LOCALLY</strong><small>Enter the six-digit code shown above in the extension. A green Connected state confirms the live link.</small></span></div><div><b>04</b><span><strong>TEST BLOCKING</strong><small>Choose Test Blocking in the extension. Chrome opens a temporary test page that the guard should block.</small></span></div></div><p className="microcopy">After updating Strongroom, open Chrome Extensions and click Reload on its card. The extension remains installed in Chrome until you remove it there.</p></Plate>}
+    {inExtension && <Plate className="pair-plate"><div><div className="eyebrow">WINDOWS APP CONNECTION</div><h2>{liveStatus?.connected ? 'LINK ACTIVE.' : 'PAIR THE EXE.'}</h2><p>{liveStatus?.connected ? 'The Windows app is sending session rules to Chrome on this PC.' : 'Open the Windows app first. Its Browser screen shows the pairing code. Chrome may ask you to allow local access.'}</p></div><div className="pair-entry"><input className="instrument-input" aria-label="Windows app pairing code" inputMode="numeric" maxLength={6} placeholder="6-DIGIT CODE" value={enteredCode} onChange={event => setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))} onKeyDown={event => { if (event.key === 'Enter') void pairDesktop(); }} /><button className="primary-button" onClick={() => void pairDesktop()}>CONNECT WITH CODE</button><span role="status">{pairStatus || connectionLabel}</span></div></Plate>}
+    {inExtension && <Plate className="extension-diagnostic"><div><div className="eyebrow">CHROME GUARD CHECK</div><p>Test the extension directly. It temporarily blocks one safe test URL for 30 seconds.</p><span role="status">{guardStatus}</span></div><div className="guide-actions"><button className="secondary-button" onClick={() => void checkGuard()}>CHECK CONNECTION</button><button className="primary-button" onClick={() => void testBlocking()}>TEST BLOCKING</button></div></Plate>}
     <div className="browser-columns">
       <Plate className="browser-rack"><div className="eyebrow"><Globe2 size={15} /> WEBSITE RULES</div><h2>BLOCKLIST.</h2><p className="setup-copy">Switch on categories or individual websites. Add your own domain under Custom.</p><ToggleRack categories={state.categories} onChange={onCategories} /></Plate>
       <div className="browser-tools">

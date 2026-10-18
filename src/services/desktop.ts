@@ -1,8 +1,10 @@
-import type { AppState, BrowserStats, DesktopAppBlockEvent, DesktopAppCandidate } from '../state/types';
+import type { AppState, BrowserStats, DesktopAppBlockEvent, DesktopAppCandidate, DesktopPreferences, DistractionStats } from '../state/types';
 
 export type DesktopMessage =
   | { type: 'remote-state'; state: AppState }
   | { type: 'stats'; stats: BrowserStats }
+  | { type: 'distraction-stats'; stats: DistractionStats }
+  | { type: 'desktop-preferences'; settings: DesktopPreferences }
   | { type: 'bridge-status'; connected: boolean }
   | { type: 'apps'; apps: DesktopAppCandidate[] }
   | { type: 'chosen-app'; app: DesktopAppCandidate }
@@ -16,6 +18,10 @@ declare global {
     strongroomDesktop?: {
       initialState: AppState | null;
       initialStats: BrowserStats | null;
+      initialDistractionStats: DistractionStats;
+      startupEnabled: boolean;
+      startupPrompted: boolean;
+      backgroundOnClose: boolean;
       pairingCode: string;
       extensionFolder: string;
       bridgeRunning: boolean;
@@ -25,6 +31,10 @@ declare global {
       scanApps: () => void;
       chooseApp: () => void;
       openExtensionFolder: () => void;
+      openChromeExtensions: () => void;
+      setStartupEnabled: (enabled: boolean) => void;
+      setStartupPrompted: () => void;
+      setBackgroundOnClose: (enabled: boolean) => void;
       setFullscreen: (enabled: boolean) => void;
       listen: (handler: (message: DesktopMessage) => void) => () => void;
     };

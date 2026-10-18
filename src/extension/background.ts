@@ -5,6 +5,8 @@ const STATE_KEY = 'strongroomState';
 const STATS_KEY = 'strongroomStats';
 const TICK_ALARM = 'strongroom-minute';
 const EXPIRY_ALARM = 'strongroom-expiry';
+const TEST_ALARM = 'strongroom-test-clear';
+const TEST_RULE_ID = 900000;
 const TOKEN_KEY = 'strongroomDesktopToken';
 const CONNECTED_KEY = 'strongroomBridgeConnected';
 const BRIDGE_HTTP = 'http://127.0.0.1:35327';
@@ -12,24 +14,39 @@ const BRIDGE_WS = 'ws://127.0.0.1:35327/bridge';
 let bridgeSocket: WebSocket | null = null;
 let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let connectPromise: Promise<boolean> | null = null;
+let bridgeError = '';
 let lastDesktopState = '';
 
 function sendBridge(message: unknown): void {
   if (bridgeSocket?.readyState === WebSocket.OPEN) bridgeSocket.send(JSON.stringify(message));
 }
 
-async function connectBridge(): Promise<void> {
-  if (bridgeSocket && (bridgeSocket.readyState === WebSocket.CONNECTING || bridgeSocket.readyState === WebSocket.OPEN)) return;
+async function connectBridge(): Promise<boolean> {
+  if (bridgeSocket?.readyState === WebSocket.OPEN) return true;
+  if (connectPromise) return connectPromise;
   const token = (await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY] as string | undefined;
-  if (!token) return;
-  const socket = new WebSocket(`${BRIDGE_WS}?token=${encodeURIComponent(token)}`);
-  bridgeSocket = socket;
-  socket.onopen = () => {
+  if (!token) return false;
+  if (connectPromise) return connectPromise;
+  connectPromise = new Promise<boolean>(resolve => {
+    const socket = new WebSocket(`${BRIDGE_WS}?token=${encodeURIComponent(token)}`);
+    bridgeSocket = socket;
+    let settled = false;
+    const finish = (connected: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(connected);
+    };
+    const deadline = setTimeout(() => { bridgeError = 'The Windows connection timed out.'; socket.close(); finish(false); }, 6000);
+    socket.onopen = () => {
+    bridgeError = '';
     void chrome.storage.local.set({ [CONNECTED_KEY]: true });
     keepAliveTimer = setInterval(() => sendBridge({ type: 'ping' }), 20_000);
     void chrome.storage.local.get(STATS_KEY).then(data => {
       if (data[STATS_KEY]) sendBridge({ type: 'stats', stats: data[STATS_KEY] });
     });
+    finish(true);
   };
   socket.onmessage = event => {
     try {
@@ -42,15 +59,20 @@ async function connectBridge(): Promise<void> {
     } catch { /* Ignore malformed local bridge data. */ }
   };
   socket.onclose = () => {
+    finish(false);
     if (bridgeSocket !== socket) return;
     bridgeSocket = null;
+    bridgeError ||= 'Connection closed. Check that the Windows app is open, then reconnect.';
     if (keepAliveTimer) clearInterval(keepAliveTimer);
     keepAliveTimer = null;
     void chrome.storage.local.set({ [CONNECTED_KEY]: false });
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(() => { void connectBridge(); }, 5_000);
   };
-  socket.onerror = () => socket.close();
+    socket.onerror = () => { bridgeError = 'Connection refused. Reconnect with the current code if the app was reinstalled.'; socket.close(); };
+  });
+  try { return await connectPromise; }
+  finally { connectPromise = null; }
 }
 
 async function pairDesktop(code: string, state?: AppState): Promise<{ ok: boolean; error?: string }> {
@@ -59,13 +81,24 @@ async function pairDesktop(code: string, state?: AppState): Promise<{ ok: boolea
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, state }),
     });
-    if (!response.ok) return { ok: false, error: response.status === 401 ? 'Code not recognized.' : response.status === 429 ? 'Too many attempts. Wait one minute.' : 'Windows app unavailable.' };
+    if (!response.ok) return { ok: false, error: response.status === 401 ? 'Code rejected. Read the current code in the Windows app.' : response.status === 429 ? 'Too many attempts. Wait one minute.' : 'Windows app unavailable.' };
     const data = await response.json() as { token?: string };
     if (!data.token) return { ok: false, error: 'Windows app did not return a pairing token.' };
-    await chrome.storage.local.set({ [TOKEN_KEY]: data.token });
-    await connectBridge();
-    return { ok: true };
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    bridgeSocket?.close();
+    bridgeSocket = null;
+    await chrome.storage.local.set({ [TOKEN_KEY]: data.token, [CONNECTED_KEY]: false });
+    const connected = await connectBridge();
+    return connected ? { ok: true } : { ok: false, error: bridgeError || 'Paired, but the browser connection did not open. Try Connect again.' };
   } catch { return { ok: false, error: 'Windows app unavailable. Keep STRONGROOM.exe open.' }; }
+}
+
+async function bridgeStatus() {
+  const token = (await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY] as string | undefined;
+  const connected = bridgeSocket?.readyState === WebSocket.OPEN;
+  if (token && !connected && !connectPromise) void connectBridge();
+  return { appOnline: connected, paired: !!token, connected, connecting: !!connectPromise, error: bridgeError };
 }
 
 async function readState(): Promise<AppState | undefined> {
@@ -78,7 +111,7 @@ async function performSync(state?: AppState): Promise<void> {
   const rules = createBlockRules(current);
   const installed = await chrome.declarativeNetRequest.getDynamicRules();
   await chrome.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: installed.map(rule => rule.id),
+    removeRuleIds: installed.filter(rule => rule.id !== TEST_RULE_ID).map(rule => rule.id),
     addRules: rules,
   });
   await chrome.alarms.clear(EXPIRY_ALARM);
@@ -154,7 +187,10 @@ async function initialize(): Promise<void> {
   await connectBridge();
 }
 
-chrome.runtime.onInstalled.addListener(() => { void initialize(); });
+chrome.runtime.onInstalled.addListener(details => {
+  void initialize();
+  if (details.reason === 'install') void chrome.runtime.openOptionsPage();
+});
 chrome.runtime.onStartup.addListener(() => { void initialize(); });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes[STATE_KEY]) {
@@ -172,6 +208,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === TICK_ALARM) { void sampleUsage(); void syncRules(); }
   if (alarm.name === EXPIRY_ALARM) void syncRules();
+  if (alarm.name === TEST_ALARM) void chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [TEST_RULE_ID] });
 });
 chrome.action.onClicked.addListener(() => { void chrome.runtime.openOptionsPage(); });
 chrome.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
@@ -182,7 +219,7 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
         await syncRules();
         const state = await readState();
         const rules = await chrome.declarativeNetRequest.getDynamicRules();
-        respond({ active: guardActive(state), rules: rules.length });
+        respond({ active: guardActive(state), rules: rules.filter(rule => rule.id !== TEST_RULE_ID).length, ...await bridgeStatus() });
       } catch (error) { respond({ active: false, rules: 0, error: error instanceof Error ? error.message : 'Could not install website rules.' }); }
     })();
     return true;
@@ -195,6 +232,20 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
     const code = 'code' in message && typeof message.code === 'string' ? message.code : '';
     const state = 'state' in message ? message.state as AppState : undefined;
     void pairDesktop(code, state).then(respond);
+    return true;
+  }
+  if (message.type === 'STRONGROOM_TEST') {
+    void (async () => {
+      try {
+        await chrome.declarativeNetRequest.updateDynamicRules({
+          removeRuleIds: [TEST_RULE_ID],
+          addRules: [{ id: TEST_RULE_ID, priority: 100, action: { type: 'block' }, condition: { urlFilter: '||example.com/strongroom-check', resourceTypes: ['main_frame'] } }],
+        });
+        await chrome.alarms.create(TEST_ALARM, { delayInMinutes: 0.5 });
+        await chrome.tabs.create({ url: 'https://example.com/strongroom-check' });
+        respond({ ok: true });
+      } catch (error) { respond({ ok: false, error: error instanceof Error ? error.message : 'Could not test website blocking.' }); }
+    })();
     return true;
   }
   if (message.type === 'STRONGROOM_OPEN') { void chrome.runtime.openOptionsPage(); respond({ ok: true }); }

@@ -13,6 +13,8 @@ if (Test-Path (Join-Path $projectRoot '.tools\nuget-packages')) {
     $env:NUGET_PACKAGES = Join-Path $projectRoot '.tools\nuget-packages'
 }
 
+node scripts/create-installer-art.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Installer artwork generation failed.' }
 npm run build
 if ($LASTEXITCODE -ne 0) { throw 'Web build failed.' }
 node scripts/create-icon.mjs

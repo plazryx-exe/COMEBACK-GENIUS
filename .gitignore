@@ -11,3 +11,4 @@ desktop/**/bin/
 desktop/**/obj/
 
 site/.wrangler/
+.install-test/

@@ -18,6 +18,12 @@ if (-not $SkipDesktopBuild) {
     & (Join-Path $projectRoot 'scripts\build-desktop.ps1') -ReleaseName Strongroom-Windows-x64-Cloud
     if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
 }
+if (-not (Test-Path (Join-Path $projectRoot 'installer\branding\wizard.png'))) {
+    node scripts/create-installer-art.mjs
+    if ($LASTEXITCODE -ne 0) { throw 'Installer artwork generation failed.' }
+}
+& (Join-Path $projectRoot 'scripts\package-extension.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Chrome extension package failed.' }
 
 & $compiler (Join-Path $projectRoot 'installer\Strongroom.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
