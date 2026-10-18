@@ -98,8 +98,11 @@ assert.equal(pass.rules, 0);
 
 let socketOpened = false;
 globalThis.fetch = async url => {
-  assert.equal(url, 'http://127.0.0.1:35327/pair');
-  return { ok: true, json: async () => ({ token: 'local-token' }) };
+  if (url === 'http://127.0.0.1:35327/pair') return { ok: true, json: async () => ({ token: 'local-token' }) };
+  if (url === 'http://127.0.0.1:35327/pair-request') return { ok: true, json: async () => ({ id: 'A'.repeat(32) }) };
+  if (url === `http://127.0.0.1:35327/pair-result/${'A'.repeat(32)}`)
+    return { ok: true, json: async () => ({ status: 'approved', token: 'local-token' }) };
+  assert.fail(`Unexpected bridge request: ${url}`);
 };
 globalThis.WebSocket = class {
   static OPEN = 1;
@@ -116,9 +119,11 @@ assert.equal(socketOpened, false);
 assert.deepEqual(await pairing, { ok: true });
 assert.equal(socketOpened, true);
 assert.equal((await send({ type: 'STRONGROOM_STATUS' })).connected, true);
+assert.deepEqual(await send({ type: 'STRONGROOM_REQUEST_APPROVAL' }), { ok: true });
+assert.equal((await send({ type: 'STRONGROOM_STATUS' })).connected, true);
 
 const manifest = JSON.parse(await readFile('dist/manifest.json', 'utf8'));
 assert.equal(manifest.background.service_worker, 'background.js');
 assert.equal(manifest.content_scripts[0].js[0], 'content.js');
 assert.doesNotMatch(await readFile('dist/content.js', 'utf8'), /^import\s/m);
-console.log('Extension rule sync, verified WebSocket pairing, test block, redirects, pass, and package checks passed.');
+console.log('Extension rule sync, code and approval pairing, test block, redirects, pass, and package checks passed.');

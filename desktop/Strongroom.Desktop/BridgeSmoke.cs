@@ -44,6 +44,35 @@ internal static class BridgeSmoke
             using var pairBody = JsonDocument.Parse(await paired.Content.ReadAsStringAsync());
             var token = pairBody.RootElement.GetProperty("token").GetString();
 
+            var oldCode = bridge.PairingCode;
+            var newCode = bridge.RegeneratePairingCode();
+            if (oldCode == newCode) throw new Exception("Code did not change.");
+            if ((await PairAsync(http, oldCode, Origin)).StatusCode != HttpStatusCode.Unauthorized)
+                throw new Exception("Old pairing code still worked.");
+            if ((await PairAsync(http, newCode, Origin)).StatusCode != HttpStatusCode.OK)
+                throw new Exception("New pairing code failed.");
+
+            string? approvalId = null;
+            bridge.PairApprovalRequested += (id, _) => approvalId = id;
+            using var approvalRequest = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{SmokePort}/pair-request");
+            approvalRequest.Headers.TryAddWithoutValidation("Origin", Origin);
+            var requested = await http.SendAsync(approvalRequest);
+            if (requested.StatusCode != HttpStatusCode.OK) throw new Exception("Approval request failed.");
+            using var approvalBody = JsonDocument.Parse(await requested.Content.ReadAsStringAsync());
+            var id = approvalBody.RootElement.GetProperty("id").GetString()!;
+            if (id != approvalId) throw new Exception("Approval event did not fire.");
+            using var pendingRequest = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{SmokePort}/pair-result/{id}");
+            pendingRequest.Headers.TryAddWithoutValidation("Origin", Origin);
+            var pending = await http.SendAsync(pendingRequest);
+            if (!(await pending.Content.ReadAsStringAsync()).Contains("pending")) throw new Exception("Approval did not wait.");
+            bridge.ResolvePairRequest(id, true);
+            using var approvedRequest = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{SmokePort}/pair-result/{id}");
+            approvedRequest.Headers.TryAddWithoutValidation("Origin", Origin);
+            var approved = await http.SendAsync(approvedRequest);
+            using var approvedBody = JsonDocument.Parse(await approved.Content.ReadAsStringAsync());
+            if (approvedBody.RootElement.GetProperty("token").GetString() != token)
+                throw new Exception("Approved extension did not receive its token.");
+
             using var socket = new ClientWebSocket();
             socket.Options.SetRequestHeader("Origin", Origin);
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{SmokePort}/bridge?token={token}"), CancellationToken.None);

@@ -46,6 +46,7 @@ internal sealed class MainForm : Form
         _bridge.RemoteStateReceived += OnRemoteState;
         _bridge.StatsReceived += OnStats;
         _bridge.ConnectionChanged += OnConnection;
+        _bridge.PairApprovalRequested += OnPairApprovalRequested;
         _appBlocker.AppBlocked += OnAppBlocked;
         _monitor.StatsChanged += OnDistractionStats;
         _activityTimer.Tick += (_, _) => PostMessage("activity", "idleSeconds", ActivityMonitor.IdleSeconds().ToString());
@@ -57,6 +58,7 @@ internal sealed class MainForm : Form
             _bridge.RemoteStateReceived -= OnRemoteState;
             _bridge.StatsReceived -= OnStats;
             _bridge.ConnectionChanged -= OnConnection;
+            _bridge.PairApprovalRequested -= OnPairApprovalRequested;
             _appBlocker.AppBlocked -= OnAppBlocked;
             _monitor.StatsChanged -= OnDistractionStats;
             _tray.Visible = false;
@@ -122,6 +124,7 @@ internal sealed class MainForm : Form
                     setFullscreen: (enabled) => window.chrome.webview.postMessage({ type: 'set-fullscreen', enabled }),
                     openExtensionFolder: () => window.chrome.webview.postMessage({ type: 'open-extension-folder' }),
                     openChromeExtensions: () => window.chrome.webview.postMessage({ type: 'open-chrome-extensions' }),
+                    regeneratePairingCode: () => window.chrome.webview.postMessage({ type: 'regenerate-pairing-code' }),
                     setStartupEnabled: (enabled) => window.chrome.webview.postMessage({ type: 'startup-enabled', enabled }),
                     setStartupPrompted: () => window.chrome.webview.postMessage({ type: 'startup-prompted' }),
                     setBackgroundOnClose: (enabled) => window.chrome.webview.postMessage({ type: 'background-on-close', enabled }),
@@ -162,6 +165,8 @@ internal sealed class MainForm : Form
                 _bridge.SaveState(state.GetRawText());
             if (root.TryGetProperty("type", out type) && type.GetString() == "clear-stats")
                 _bridge.ClearStats();
+            if (root.TryGetProperty("type", out type) && type.GetString() == "regenerate-pairing-code")
+                PostMessage("pairing-code", "code", JsonSerializer.Serialize(_bridge.RegeneratePairingCode()));
             if (root.TryGetProperty("type", out type) && type.GetString() == "open-extension-folder")
             {
                 var folder = Path.Combine(AppContext.BaseDirectory, "web");
@@ -312,6 +317,22 @@ internal sealed class MainForm : Form
         }
         _fullScreen = enabled;
         PostMessage("fullscreen-status", "enabled", enabled ? "true" : "false");
+    }
+
+    private void OnPairApprovalRequested(string id, string origin)
+    {
+        if (IsDisposed || !IsHandleCreated) { _bridge.ResolvePairRequest(id, false); return; }
+        BeginInvoke(() =>
+        {
+            if (IsDisposed) { _bridge.ResolvePairRequest(id, false); return; }
+            ShowFromTray();
+            Activate();
+            var answer = MessageBox.Show(this,
+                $"Allow this Chrome extension to connect to Strongroom on this PC?\n\n{origin}\n\nOnly approve if you just clicked Connect in the Strongroom extension.",
+                "Approve browser connection", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+            _bridge.ResolvePairRequest(id, answer == DialogResult.Yes);
+        });
     }
 
     private void PostMessage(string type, string field, string rawValue)

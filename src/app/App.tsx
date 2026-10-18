@@ -52,6 +52,7 @@ function App() {
   const [distractionStats, setDistractionStats] = useState<DistractionStats>(() => desktopHost()?.initialDistractionStats ?? { byDay: {} });
   const [desktopPreferences, setDesktopPreferences] = useState<DesktopPreferences>(() => ({ startupEnabled: desktopHost()?.startupEnabled ?? false, startupPrompted: desktopHost()?.startupPrompted ?? true, backgroundOnClose: desktopHost()?.backgroundOnClose ?? false }));
   const [bridgeConnected, setBridgeConnected] = useState(desktopHost()?.initialConnected ?? false);
+  const [pairingCode, setPairingCode] = useState(desktopHost()?.pairingCode ?? '');
   const [fullscreen, setFullscreen] = useState(() => { try { return isDesktop && localStorage.getItem('strongroom-fullscreen') === '1'; } catch { return false; } });
   const [storageReady, setStorageReady] = useState(!isExtension);
   const [extensionStandalone, setExtensionStandalone] = useState(false);
@@ -111,6 +112,7 @@ function App() {
       if (message.type === 'distraction-stats' && message.stats) setDistractionStats(message.stats);
       if (message.type === 'desktop-preferences') setDesktopPreferences(message.settings);
       if (message.type === 'bridge-status') setBridgeConnected(message.connected);
+      if (message.type === 'pairing-code') setPairingCode(message.code);
       if (message.type === 'app-blocked') {
         dispatch({ type: 'appBlocked', name: message.event.name, at: message.event.at });
         if (stateRef.current.session) { setInterceptTarget(message.event.name); setScreen('intercept'); }
@@ -180,7 +182,7 @@ function App() {
             {screen === 'panel' && !state.session && <Panel state={state} subject={subject} todayMinutes={todayMinutes} browserMinutes={browserMinutes} lastResult={lastResult} dispatch={dispatch} onSubjects={() => navigate('subjects')} onBrowser={() => navigate('browser')} onApps={() => navigate('apps')} onSeal={seal} reducedMotion={reducedMotion} extensionReady={isExtension || bridgeConnected} />}
             {screen === 'panel' && state.session && <Sealed state={state} subject={subject} remaining={remaining} passRemaining={passRemaining} idleSeconds={idleSeconds} reducedMotion={reducedMotion} onBreak={() => setShowBreak(true)} />}
             {screen === 'intercept' && state.session && <Intercept subject={subject} target={interceptTarget} onBack={() => navigate('panel')} onPass={() => { dispatch({ type: 'pass', now: Date.now() }); setScreen('panel'); }} onBreak={() => setShowBreak(true)} />}
-            {screen === 'browser' && <BrowserGuard state={state} stats={browserStats} extensionReady={bridgeConnected} desktopMode={isDesktop} pairingCode={desktopHost()?.pairingCode ?? null} bridgeRunning={desktopHost()?.bridgeRunning ?? false} onCategories={value => dispatch({ type: 'categories', value })} onSettings={value => dispatch({ type: 'browserSettings', value })} />}
+            {screen === 'browser' && <BrowserGuard state={state} stats={browserStats} extensionReady={bridgeConnected} desktopMode={isDesktop} pairingCode={pairingCode} bridgeRunning={desktopHost()?.bridgeRunning ?? false} onCategories={value => dispatch({ type: 'categories', value })} onSettings={value => dispatch({ type: 'browserSettings', value })} />}
             {screen === 'apps' && <AppGuard rules={state.blockedApps} events={state.appBlockEvents} onChange={value => dispatch({ type: 'blockedApps', value })} />}
             {screen === 'audio' && <StudyAudio />}
             {screen === 'log' && <Logbook state={state} stats={browserStats} distractionStats={distractionStats} now={now} />}
@@ -203,6 +205,17 @@ function ExtensionConnect({ onStandalone, connected }: { onStandalone: () => voi
   const [code, setCode] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const approve = async () => {
+    setBusy(true); setStatus('CHECKING WINDOWS APP…');
+    try {
+      const healthError = await checkWindowsConnection();
+      if (healthError) { setStatus(healthError); return; }
+      setStatus('APPROVE THE REQUEST IN STRONGROOM ON YOUR PC…');
+      const result = await chrome.runtime.sendMessage({ type: 'STRONGROOM_REQUEST_APPROVAL' });
+      setStatus(result?.ok ? 'CONNECTED. Your browser rules are ready.' : result?.error ?? 'Could not connect. Use the code below.');
+    } catch { setStatus('Could not contact the extension. Reload it in Chrome.'); }
+    finally { setBusy(false); }
+  };
   const pair = async () => {
     if (!/^\d{6}$/.test(code)) { setStatus('Enter the six-digit code from the Windows app.'); return; }
     setBusy(true); setStatus('CONNECTING ON THIS PC…');
@@ -214,7 +227,7 @@ function ExtensionConnect({ onStandalone, connected }: { onStandalone: () => voi
     } catch { setStatus('Could not contact the extension. Reload it in Chrome and try again.'); }
     finally { setBusy(false); }
   };
-  return <main className="main-content extension-connect"><div className="screen-index"><span>01 / BROWSER CONNECTION</span><span className="serial">CHROME EXTENSION</span></div><Plate><div className="eyebrow">PAIR WITH YOUR WINDOWS APP</div><h1>MAKE THE<br />SEAL TRAVEL.</h1><p className="setup-copy">Open STRONGROOM on your PC, choose Browser, and enter the six-digit pairing code shown there. Chrome will then use the same study sessions and website rules.</p><label className="field-label" htmlFor="extension-code">WINDOWS APP CODE</label><div className="extension-connect-actions"><input id="extension-code" className="instrument-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} onKeyDown={event => { if (event.key === 'Enter') void pair(); }} /><button className="primary-button" disabled={busy} onClick={() => void pair()}>CONNECT</button></div><p role="status" className="microcopy">{connected ? 'LOCAL CONNECTION ACTIVE' : status || 'Your code and settings stay on this PC.'}</p></Plate><button className="text-button" onClick={onStandalone}>USE THE EXTENSION WITHOUT THE WINDOWS APP</button></main>;
+  return <main className="main-content extension-connect"><div className="screen-index"><span>01 / BROWSER CONNECTION</span><span className="serial">CHROME EXTENSION</span></div><Plate><div className="eyebrow">PAIR WITH YOUR WINDOWS APP</div><h1>MAKE THE<br />SEAL TRAVEL.</h1><p className="setup-copy">Open Strongroom on your PC, then connect. Approve the request in the Windows app once; Chrome reconnects automatically afterward.</p><button className="primary-button" disabled={busy || connected} onClick={() => void approve()}>{connected ? 'CONNECTED' : 'CONNECT TO WINDOWS APP'}</button><p role="status" className="microcopy">{connected ? 'LOCAL CONNECTION ACTIVE' : status || 'Your settings stay on this PC.'}</p><div className="section-heading settings-heading"><span>IF APPROVAL DOES NOT WORK</span></div><label className="field-label" htmlFor="extension-code">WINDOWS APP CODE</label><div className="extension-connect-actions"><input id="extension-code" className="instrument-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} onKeyDown={event => { if (event.key === 'Enter') void pair(); }} /><button className="secondary-button" disabled={busy} onClick={() => void pair()}>CONNECT WITH CODE</button></div></Plate><button className="text-button" onClick={onStandalone}>USE THE EXTENSION WITHOUT THE WINDOWS APP</button></main>;
 }
 
 function Commissioning({ state, dispatch, reducedMotion }: { state: AppState; dispatch: Dispatch; reducedMotion: boolean }) {

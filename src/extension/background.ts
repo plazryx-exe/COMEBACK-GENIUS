@@ -84,14 +84,40 @@ async function pairDesktop(code: string, state?: AppState): Promise<{ ok: boolea
     if (!response.ok) return { ok: false, error: response.status === 401 ? 'Code rejected. Read the current code in the Windows app.' : response.status === 429 ? 'Too many attempts. Wait one minute.' : 'Windows app unavailable.' };
     const data = await response.json() as { token?: string };
     if (!data.token) return { ok: false, error: 'Windows app did not return a pairing token.' };
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    bridgeSocket?.close();
-    bridgeSocket = null;
-    await chrome.storage.local.set({ [TOKEN_KEY]: data.token, [CONNECTED_KEY]: false });
-    const connected = await connectBridge();
-    return connected ? { ok: true } : { ok: false, error: bridgeError || 'Paired, but the browser connection did not open. Try Connect again.' };
+    return await savePairing(data.token);
   } catch { return { ok: false, error: 'Windows app unavailable. Keep STRONGROOM.exe open.' }; }
+}
+
+async function savePairing(token: string): Promise<{ ok: boolean; error?: string }> {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (keepAliveTimer) clearInterval(keepAliveTimer);
+  keepAliveTimer = null;
+  const previousSocket = bridgeSocket;
+  bridgeSocket = null;
+  previousSocket?.close();
+  await chrome.storage.local.set({ [TOKEN_KEY]: token, [CONNECTED_KEY]: false });
+  const connected = await connectBridge();
+  return connected ? { ok: true } : { ok: false, error: bridgeError || 'Approved, but the live connection did not open. Try Connect again.' };
+}
+
+async function requestDesktopApproval(): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const request = await fetch(`${BRIDGE_HTTP}/pair-request`, { method: 'POST' });
+    if (request.status === 429) return { ok: false, error: 'Too many requests. Wait two minutes, then try again.' };
+    if (!request.ok) return { ok: false, error: `Windows app rejected the request (HTTP ${request.status}). Restart Strongroom.` };
+    const { id } = await request.json() as { id?: string };
+    if (!id || !/^[A-F0-9]{32}$/.test(id)) return { ok: false, error: 'Windows app returned an invalid approval request.' };
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const result = await fetch(`${BRIDGE_HTTP}/pair-result/${id}`);
+      if (result.status === 403) return { ok: false, error: 'Connection was declined in the Windows app.' };
+      if (!result.ok) return { ok: false, error: `Approval expired (HTTP ${result.status}). Try again.` };
+      const body = await result.json() as { status?: string; token?: string };
+      if (body.status === 'approved' && body.token) return savePairing(body.token);
+    }
+    return { ok: false, error: 'Approval timed out. Try again or use the code.' };
+  } catch { return { ok: false, error: 'Windows app unavailable. Open it and try again.' }; }
 }
 
 async function bridgeStatus() {
@@ -232,6 +258,10 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
     const code = 'code' in message && typeof message.code === 'string' ? message.code : '';
     const state = 'state' in message ? message.state as AppState : undefined;
     void pairDesktop(code, state).then(respond);
+    return true;
+  }
+  if (message.type === 'STRONGROOM_REQUEST_APPROVAL') {
+    void requestDesktopApproval().then(respond);
     return true;
   }
   if (message.type === 'STRONGROOM_TEST') {

@@ -11,7 +11,9 @@ export async function checkWindowsConnection(): Promise<string | null> {
       targetAddressSpace: 'loopback',
     } as RequestInit);
     const response = await fetch(request, { signal: AbortSignal.timeout(4000) });
-    return response.ok ? null : 'The Windows app rejected the connection. Restart Strongroom, then retry.';
+    if (response.ok) return null;
+    if (response.status === 403) return 'The app refused this Chrome extension. Restart Strongroom, reload the extension in Chrome, then reconnect.';
+    return `The local bridge answered with HTTP ${response.status}. Close and reopen Strongroom, then retry.`;
   } catch {
     return 'Chrome cannot reach Strongroom on this PC. Open the Windows app and allow local access if Chrome asks.';
   }

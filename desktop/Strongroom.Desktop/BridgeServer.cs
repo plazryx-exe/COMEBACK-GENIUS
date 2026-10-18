@@ -23,8 +23,10 @@ internal sealed class BridgeServer : IDisposable
     private string? _statsJson;
     private int _failedPairAttempts;
     private DateTime _pairWindowStarted = DateTime.UtcNow;
+    private string _pairingCode = NewPairingCode();
+    private readonly Dictionary<string, PendingPair> _pendingPairs = new();
 
-    public string PairingCode { get; } = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+    public string PairingCode { get { lock (_stateLock) return _pairingCode; } }
     public string Token { get; }
     public string? StateJson { get { lock (_stateLock) return _stateJson; } }
     public string? StatsJson { get { lock (_stateLock) return _statsJson; } }
@@ -34,6 +36,30 @@ internal sealed class BridgeServer : IDisposable
     public event Action<string>? StateChanged;
     public event Action<string>? StatsReceived;
     public event Action<bool>? ConnectionChanged;
+    public event Action<string, string>? PairApprovalRequested;
+
+    private static string NewPairingCode() => RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+
+    public string RegeneratePairingCode()
+    {
+        lock (_stateLock)
+        {
+            string next;
+            do { next = NewPairingCode(); } while (next == _pairingCode);
+            _pairingCode = next;
+            _failedPairAttempts = 0;
+            return _pairingCode;
+        }
+    }
+
+    public void ResolvePairRequest(string id, bool approved)
+    {
+        lock (_stateLock)
+        {
+            if (_pendingPairs.TryGetValue(id, out var pending) && pending.ExpiresAt > DateTime.UtcNow)
+                _pendingPairs[id] = pending with { Approved = approved };
+        }
+    }
 
     public BridgeServer(string? dataFolder = null, int port = Port)
     {
@@ -75,11 +101,14 @@ internal sealed class BridgeServer : IDisposable
             return Task.CompletedTask;
         });
         app.MapPost("/pair", PairAsync);
+        app.MapMethods("/pair-request", ["OPTIONS"], PairOptionsAsync);
+        app.MapPost("/pair-request", RequestPairAsync);
+        app.MapGet("/pair-result/{id}", PairResultAsync);
         app.MapGet("/health", context =>
         {
             if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return Task.CompletedTask; }
             AddExtensionCors(context);
-            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.0" });
+            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.1" });
         });
         app.Map("/bridge", BridgeAsync);
         app.StartAsync().GetAwaiter().GetResult();
@@ -106,7 +135,7 @@ internal sealed class BridgeServer : IDisposable
                 _failedPairAttempts = 0;
             }
             if (_failedPairAttempts >= 8) { context.Response.StatusCode = 429; return; }
-            if (!FixedEquals(request.Code, PairingCode))
+            if (!FixedEquals(request.Code, _pairingCode))
             {
                 _failedPairAttempts++;
                 context.Response.StatusCode = 401;
@@ -121,6 +150,53 @@ internal sealed class BridgeServer : IDisposable
                 SaveState(candidateJson, remote: true);
         }
         await context.Response.WriteAsJsonAsync(new { token = Token });
+    }
+
+    private static Task PairOptionsAsync(HttpContext context)
+    {
+        if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return Task.CompletedTask; }
+        AddExtensionCors(context);
+        context.Response.Headers.AccessControlAllowMethods = "POST, OPTIONS";
+        context.Response.Headers.AccessControlAllowHeaders = "content-type";
+        context.Response.StatusCode = 204;
+        return Task.CompletedTask;
+    }
+
+    private async Task RequestPairAsync(HttpContext context)
+    {
+        if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return; }
+        AddExtensionCors(context);
+        var origin = context.Request.Headers.Origin.ToString();
+        string id;
+        lock (_stateLock)
+        {
+            foreach (var old in _pendingPairs.Where(item => item.Value.ExpiresAt <= DateTime.UtcNow).Select(item => item.Key).ToArray())
+                _pendingPairs.Remove(old);
+            if (_pendingPairs.Count >= 3) { context.Response.StatusCode = 429; return; }
+            id = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+            _pendingPairs[id] = new PendingPair(origin, DateTime.UtcNow.AddMinutes(2), null);
+        }
+        PairApprovalRequested?.Invoke(id, origin);
+        await context.Response.WriteAsJsonAsync(new { id });
+    }
+
+    private async Task PairResultAsync(HttpContext context)
+    {
+        if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return; }
+        AddExtensionCors(context);
+        var id = context.Request.RouteValues["id"]?.ToString() ?? "";
+        var origin = context.Request.Headers.Origin.ToString();
+        PendingPair? pending;
+        lock (_stateLock)
+        {
+            _pendingPairs.TryGetValue(id, out pending);
+            if (pending is not null && pending.Origin == origin && pending.Approved is not null) _pendingPairs.Remove(id);
+        }
+        if (pending is null || pending.ExpiresAt <= DateTime.UtcNow || pending.Origin != origin)
+        { context.Response.StatusCode = 404; return; }
+        if (pending.Approved == false) { context.Response.StatusCode = 403; return; }
+        if (pending.Approved is null) { await context.Response.WriteAsJsonAsync(new { status = "pending" }); return; }
+        await context.Response.WriteAsJsonAsync(new { status = "approved", token = Token });
     }
 
     private async Task BridgeAsync(HttpContext context)
@@ -303,6 +379,7 @@ internal sealed class BridgeServer : IDisposable
     }
 
     private sealed record PairRequest(string Code, JsonElement? State);
+    private sealed record PendingPair(string Origin, DateTime ExpiresAt, bool? Approved);
 
     private sealed class Client(WebSocket socket)
     {

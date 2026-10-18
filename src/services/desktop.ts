@@ -6,6 +6,7 @@ export type DesktopMessage =
   | { type: 'distraction-stats'; stats: DistractionStats }
   | { type: 'desktop-preferences'; settings: DesktopPreferences }
   | { type: 'bridge-status'; connected: boolean }
+  | { type: 'pairing-code'; code: string }
   | { type: 'apps'; apps: DesktopAppCandidate[] }
   | { type: 'chosen-app'; app: DesktopAppCandidate }
   | { type: 'app-error'; message: string }
@@ -32,6 +33,7 @@ declare global {
       chooseApp: () => void;
       openExtensionFolder: () => void;
       openChromeExtensions: () => void;
+      regeneratePairingCode: () => void;
       setStartupEnabled: (enabled: boolean) => void;
       setStartupPrompted: () => void;
       setBackgroundOnClose: (enabled: boolean) => void;
