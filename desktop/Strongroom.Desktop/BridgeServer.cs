@@ -25,6 +25,7 @@ internal sealed class BridgeServer : IDisposable
     private DateTime _pairWindowStarted = DateTime.UtcNow;
     private string _pairingCode = NewPairingCode();
     private readonly Dictionary<string, PendingPair> _pendingPairs = new();
+    private readonly Dictionary<string, Client> _pendingProfiles = new();
 
     public string PairingCode { get { lock (_stateLock) return _pairingCode; } }
     public string Token { get; }
@@ -37,6 +38,26 @@ internal sealed class BridgeServer : IDisposable
     public event Action<string>? StatsReceived;
     public event Action<bool>? ConnectionChanged;
     public event Action<string, string>? PairApprovalRequested;
+    public event Action<string, string, string>? CloudProfileRequested;
+
+    public void CompleteCloudProfile(string requestId, bool accepted)
+    {
+        Client? client;
+        lock (_stateLock)
+        {
+            _pendingProfiles.TryGetValue(requestId, out client);
+            _pendingProfiles.Remove(requestId);
+        }
+        if (client is not null)
+            _ = SendCloudResultAsync(client, requestId, accepted);
+    }
+
+    private static async Task SendCloudResultAsync(Client client, string requestId, bool accepted)
+    {
+        try { await client.SendAsync(JsonSerializer.Serialize(new { type = "cloud-profile-result", requestId, accepted }), CancellationToken.None); }
+        catch (WebSocketException) { }
+        catch (ObjectDisposedException) { }
+    }
 
     private static string NewPairingCode() => RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
@@ -108,7 +129,7 @@ internal sealed class BridgeServer : IDisposable
         {
             if (!IsExtensionOrigin(context)) { context.Response.StatusCode = 403; return Task.CompletedTask; }
             AddExtensionCors(context);
-            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.1" });
+            return context.Response.WriteAsJsonAsync(new { status = "ready", version = "0.2.2" });
         });
         app.Map("/bridge", BridgeAsync);
         app.StartAsync().GetAwaiter().GetResult();
@@ -233,6 +254,8 @@ internal sealed class BridgeServer : IDisposable
                     SaveState(state.GetRawText(), remote: true);
                 if (type.GetString() == "stats" && root.TryGetProperty("stats", out var stats))
                     SaveStats(stats.GetRawText());
+                if (type.GetString() == "cloud-profile-request")
+                    RequestCloudProfile(root, client);
                 if (type.GetString() == "ping") await client.SendAsync("{\"type\":\"pong\"}", context.RequestAborted);
             }
         }
@@ -242,8 +265,33 @@ internal sealed class BridgeServer : IDisposable
         finally
         {
             _clients.TryRemove(id, out _);
+            lock (_stateLock)
+            {
+                foreach (var key in _pendingProfiles.Where(item => ReferenceEquals(item.Value, client)).Select(item => item.Key).ToArray())
+                    _pendingProfiles.Remove(key);
+            }
             ConnectionChanged?.Invoke(!_clients.IsEmpty);
         }
+    }
+
+    private void RequestCloudProfile(JsonElement root, Client client)
+    {
+        if (!root.TryGetProperty("requestId", out var idValue) || idValue.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("siteUrl", out var urlValue) || urlValue.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("deviceKey", out var keyValue) || keyValue.ValueKind != JsonValueKind.String) return;
+        var id = idValue.GetString() ?? "";
+        var url = urlValue.GetString() ?? "";
+        var key = keyValue.GetString() ?? "";
+        if (id.Length is < 1 or > 64 || !id.All(character => char.IsAsciiLetterOrDigit(character) || character == '-') ||
+            url != "https://strongroom-community.mr-sharmaji-personal.workers.dev" ||
+            key.Length is < 40 or > 50 || !key.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')) return;
+        lock (_stateLock)
+        {
+            if (_pendingProfiles.Count >= 3 || _pendingProfiles.ContainsKey(id)) return;
+            _pendingProfiles[id] = client;
+        }
+        if (CloudProfileRequested is null) CompleteCloudProfile(id, false);
+        else CloudProfileRequested.Invoke(id, url, key);
     }
 
     public void SaveState(string json, bool remote = false)

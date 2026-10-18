@@ -17,6 +17,8 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let connectPromise: Promise<boolean> | null = null;
 let bridgeError = '';
 let lastDesktopState = '';
+const profileRequests = new Map<string, (accepted: boolean) => void>();
+const communityOrigin = 'https://strongroom-community.mr-sharmaji-personal.workers.dev';
 
 function sendBridge(message: unknown): void {
   if (bridgeSocket?.readyState === WebSocket.OPEN) bridgeSocket.send(JSON.stringify(message));
@@ -50,7 +52,11 @@ async function connectBridge(): Promise<boolean> {
   };
   socket.onmessage = event => {
     try {
-      const message = JSON.parse(String(event.data)) as { type: string; state?: AppState };
+      const message = JSON.parse(String(event.data)) as { type: string; state?: AppState; requestId?: string; accepted?: boolean };
+      if (message.type === 'cloud-profile-result' && message.requestId) {
+        profileRequests.get(message.requestId)?.(message.accepted === true);
+        profileRequests.delete(message.requestId);
+      }
       if (message.type === 'state' && message.state) {
         lastDesktopState = JSON.stringify(message.state);
         void chrome.storage.local.set({ [STATE_KEY]: message.state });
@@ -125,6 +131,20 @@ async function bridgeStatus() {
   const connected = bridgeSocket?.readyState === WebSocket.OPEN;
   if (token && !connected && !connectPromise) void connectBridge();
   return { appOnline: connected, paired: !!token, connected, connecting: !!connectPromise, error: bridgeError };
+}
+
+async function connectCloudProfile(deviceKey: string, siteUrl: string): Promise<{ ok: boolean; error?: string }> {
+  if (siteUrl !== communityOrigin && siteUrl !== 'http://127.0.0.1:8791') return { ok: false, error: 'Unrecognized Strongroom website.' };
+  if (!/^[A-Za-z0-9_-]{40,50}$/.test(deviceKey)) return { ok: false, error: 'Invalid profile key.' };
+  if (!(await connectBridge()) || bridgeSocket?.readyState !== WebSocket.OPEN)
+    return { ok: false, error: 'Connect the extension to the Windows app first.' };
+  const requestId = crypto.randomUUID();
+  const accepted = await new Promise<boolean>(resolve => {
+    const timeout = setTimeout(() => { profileRequests.delete(requestId); resolve(false); }, 45_000);
+    profileRequests.set(requestId, result => { clearTimeout(timeout); resolve(result); });
+    sendBridge({ type: 'cloud-profile-request', requestId, siteUrl, deviceKey });
+  });
+  return accepted ? { ok: true } : { ok: false, error: 'Windows app did not approve the profile. Try again or use the key manually.' };
 }
 
 async function readState(): Promise<AppState | undefined> {
@@ -237,7 +257,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === TEST_ALARM) void chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [TEST_RULE_ID] });
 });
 chrome.action.onClicked.addListener(() => { void chrome.runtime.openOptionsPage(); });
-chrome.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
   if (typeof message !== 'object' || message === null || !('type' in message)) return;
   if (message.type === 'STRONGROOM_STATUS') {
     void (async () => {
@@ -262,6 +282,18 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
   }
   if (message.type === 'STRONGROOM_REQUEST_APPROVAL') {
     void requestDesktopApproval().then(respond);
+    return true;
+  }
+  if (message.type === 'STRONGROOM_CONNECT_PROFILE') {
+    const senderOrigin = sender.url ? new URL(sender.url).origin : '';
+    if (!sender.tab || (senderOrigin !== communityOrigin && senderOrigin !== 'http://127.0.0.1:8791')) {
+      respond({ ok: false, error: 'Only the Strongroom website can request a profile link.' });
+      return true;
+    }
+    const deviceKey = 'deviceKey' in message && typeof message.deviceKey === 'string' ? message.deviceKey : '';
+    const siteUrl = 'siteUrl' in message && typeof message.siteUrl === 'string' ? message.siteUrl : '';
+    if (siteUrl !== senderOrigin) { respond({ ok: false, error: 'Website origin changed.' }); return true; }
+    void connectCloudProfile(deviceKey, siteUrl).then(respond);
     return true;
   }
   if (message.type === 'STRONGROOM_TEST') {

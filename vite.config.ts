@@ -15,9 +15,10 @@ export default defineConfig({
         index: resolve(root, 'index.html'),
         background: resolve(root, 'src/extension/background.ts'),
         content: resolve(root, 'src/extension/content.ts'),
+        siteBridge: resolve(root, 'src/extension/siteBridge.ts'),
       },
       output: {
-        entryFileNames: chunk => chunk.name === 'background' || chunk.name === 'content' ? '[name].js' : 'assets/[name]-[hash].js',
+        entryFileNames: chunk => ['background', 'content', 'siteBridge'].includes(chunk.name) ? '[name].js' : 'assets/[name]-[hash].js',
       },
     },
   },

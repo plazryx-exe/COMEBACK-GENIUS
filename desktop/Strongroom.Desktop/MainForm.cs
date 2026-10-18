@@ -47,6 +47,7 @@ internal sealed class MainForm : Form
         _bridge.StatsReceived += OnStats;
         _bridge.ConnectionChanged += OnConnection;
         _bridge.PairApprovalRequested += OnPairApprovalRequested;
+        _bridge.CloudProfileRequested += OnCloudProfileRequested;
         _appBlocker.AppBlocked += OnAppBlocked;
         _monitor.StatsChanged += OnDistractionStats;
         _activityTimer.Tick += (_, _) => PostMessage("activity", "idleSeconds", ActivityMonitor.IdleSeconds().ToString());
@@ -59,6 +60,7 @@ internal sealed class MainForm : Form
             _bridge.StatsReceived -= OnStats;
             _bridge.ConnectionChanged -= OnConnection;
             _bridge.PairApprovalRequested -= OnPairApprovalRequested;
+            _bridge.CloudProfileRequested -= OnCloudProfileRequested;
             _appBlocker.AppBlocked -= OnAppBlocked;
             _monitor.StatsChanged -= OnDistractionStats;
             _tray.Visible = false;
@@ -125,6 +127,7 @@ internal sealed class MainForm : Form
                     openExtensionFolder: () => window.chrome.webview.postMessage({ type: 'open-extension-folder' }),
                     openChromeExtensions: () => window.chrome.webview.postMessage({ type: 'open-chrome-extensions' }),
                     regeneratePairingCode: () => window.chrome.webview.postMessage({ type: 'regenerate-pairing-code' }),
+                    confirmCloudProfile: (requestId, accepted) => window.chrome.webview.postMessage({ type: 'cloud-profile-confirm', requestId, accepted }),
                     setStartupEnabled: (enabled) => window.chrome.webview.postMessage({ type: 'startup-enabled', enabled }),
                     setStartupPrompted: () => window.chrome.webview.postMessage({ type: 'startup-prompted' }),
                     setBackgroundOnClose: (enabled) => window.chrome.webview.postMessage({ type: 'background-on-close', enabled }),
@@ -167,6 +170,10 @@ internal sealed class MainForm : Form
                 _bridge.ClearStats();
             if (root.TryGetProperty("type", out type) && type.GetString() == "regenerate-pairing-code")
                 PostMessage("pairing-code", "code", JsonSerializer.Serialize(_bridge.RegeneratePairingCode()));
+            if (root.TryGetProperty("type", out type) && type.GetString() == "cloud-profile-confirm" &&
+                root.TryGetProperty("requestId", out var profileId) && profileId.ValueKind == JsonValueKind.String &&
+                root.TryGetProperty("accepted", out var profileAccepted) && profileAccepted.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                _bridge.CompleteCloudProfile(profileId.GetString() ?? "", profileAccepted.GetBoolean());
             if (root.TryGetProperty("type", out type) && type.GetString() == "open-extension-folder")
             {
                 var folder = Path.Combine(AppContext.BaseDirectory, "web");
@@ -332,6 +339,26 @@ internal sealed class MainForm : Form
                 "Approve browser connection", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2);
             _bridge.ResolvePairRequest(id, answer == DialogResult.Yes);
+        });
+    }
+
+    private void OnCloudProfileRequested(string requestId, string url, string deviceKey)
+    {
+        if (IsDisposed || !IsHandleCreated) { _bridge.CompleteCloudProfile(requestId, false); return; }
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || _webView.CoreWebView2 is null) { _bridge.CompleteCloudProfile(requestId, false); return; }
+            ShowFromTray();
+            Activate();
+            var answer = MessageBox.Show(this,
+                $"Connect this Windows app to your Strongroom community profile?\n\nWebsite: {url}\n\nOnly completed focus totals and activity-checked minutes will sync. Browser history, blocked apps, notes, and flashcards stay here.\n\nOnly approve if you just clicked Connect on the website.",
+                "Approve Strongroom profile", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) { _bridge.CompleteCloudProfile(requestId, false); return; }
+            _webView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
+            {
+                type = "cloud-profile-request", requestId, url, deviceKey
+            }));
         });
     }
 

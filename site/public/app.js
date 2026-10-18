@@ -3,9 +3,37 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 const fmt = minutes => `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 const hours = minutes => `${(minutes / 60).toFixed(1)}H`;
 const date = value => value ? new Date(value).toLocaleString() : '—';
-const state = { user: null, stats: null, leaderboard: [], ranks: [], tab: 'Overview', room: 'Study Hall', rooms: [], messages: [], children: [], parents: [], authMode: 'register', modal: null, invite: '', light: localStorage.getItem('sr-site-light') === '1' };
+const state = { user: null, stats: null, leaderboard: [], ranks: [], tab: 'Overview', room: 'Study Hall', rooms: [], messages: [], children: [], parents: [], authMode: 'register', modal: null, invite: '', light: localStorage.getItem('sr-site-light') === '1', extension: { available: false, connected: false, paired: false, rules: 0 } };
 const menu = ['Overview', 'Leaderboard', 'Parents', 'Community', 'Connect', 'Profile', 'Credits'];
 let poll;
+const siteRequests = new Map();
+
+function extensionRequest(action, extras = {}, timeoutMs = 4000) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { siteRequests.delete(id); reject(new Error('Chrome extension did not answer. Reload this page and check the extension.')); }, timeoutMs);
+    siteRequests.set(id, result => { clearTimeout(timer); resolve(result); });
+    window.postMessage({ channel: 'strongroom-site-v1', direction: 'to-extension', id, action, ...extras }, location.origin);
+  });
+}
+
+window.addEventListener('message', event => {
+  if (event.source !== window || event.origin !== location.origin) return;
+  const data = event.data;
+  if (!data || data.channel !== 'strongroom-site-v1' || data.direction !== 'from-extension') return;
+  if (data.ready) { state.extension.available = true; void refreshExtension(); return; }
+  if (typeof data.id !== 'string') return;
+  siteRequests.get(data.id)?.(data.status);
+  siteRequests.delete(data.id);
+});
+
+async function refreshExtension() {
+  try {
+    const result = await extensionRequest('status');
+    state.extension = { available: true, connected: result.connected === true, paired: result.paired === true, rules: result.rules || 0 };
+  } catch { state.extension = { available: false, connected: false, paired: false, rules: 0 }; }
+  if (state.tab === 'Connect' && state.user) render();
+}
 
 async function api(path, options = {}) {
   const response = await fetch(path, { credentials: 'same-origin', headers: options.body ? { 'content-type': 'application/json' } : {}, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
@@ -61,7 +89,9 @@ function renderCommunity() {
 }
 function renderConnect() {
   const locked = state.user.role !== 'student' || (state.user.minor && !state.user.guardianApproved);
-  return `<div class="screen-head"><div><div class="eyebrow">05 / DEVICE CONNECTION</div><h1>BRING YOUR PC.</h1></div><span class="serial">HTTPS / OPT-IN</span></div><div class="grid two"><section class="plate"><div class="eyebrow">WINDOWS STRONGROOM</div><h2>PAIR YOUR EXE.</h2><p class="muted">Generate a private device key, then paste it into STRONGROOM's Settings → Cloud Profile. The app uploads completed focus totals with activity minutes. It never uploads app names, website visits, notes, camera images, or chat history.</p>${locked ? '<div class="notice warn">A student profile with parent link is required for under-18 cloud sync.</div>' : '<button class="button" data-action="device-key">MAKE DEVICE KEY</button>'}<p class="helper">Website address: ${esc(location.origin)}. The device key appears once; revoke all devices from this page if it is lost.</p><button class="button secondary" data-action="revoke-devices">REVOKE DEVICE KEYS</button></section><section class="plate"><div class="eyebrow">MOBILE STATUS</div><h2>NO FALSE CLAIMS.</h2><p class="muted">STRONGROOM has no mobile app yet. A web page cannot tell if you are using another mobile app. Mobile time is not accepted for the shared leaderboard until a mobile app with its own activity checks exists.</p><div class="notice">Windows activity is an estimate too. If you study on paper while the PC is idle, your local session remains valid but those minutes stay off the public score.</div></section></div>`;
+  const extension = state.extension;
+  const stage = !extension.available ? 'EXTENSION NOT DETECTED · INSTALL OR RELOAD IT IN CHROME' : !extension.connected ? 'EXTENSION FOUND · CONNECT IT TO THE WINDOWS APP' : 'EXTENSION AND WINDOWS APP CONNECTED';
+  return `<div class="screen-head"><div><div class="eyebrow">05 / DEVICE CONNECTION</div><h1>BRING YOUR PC.</h1></div><span class="serial">HTTPS / OPT-IN</span></div><div class="grid two"><section class="plate"><div class="eyebrow">WEBSITE → CHROME → WINDOWS</div><h2>ONE GUIDED LINK.</h2><p class="muted">${esc(stage)}</p><div class="actions"><button class="button secondary" data-action="check-extension">CHECK CONNECTION</button>${extension.available && !extension.connected ? '<button class="button" data-action="open-extension">OPEN EXTENSION TO CONNECT</button>' : ''}</div><p class="helper">Install the extension from Strongroom's Browser screen if Chrome cannot find it. Approve Chrome's local connection request in the Windows app once.</p>${locked ? '<div class="notice warn">A student profile with parent link is required for under-18 cloud sync.</div>' : `<button class="button" data-action="connect-device" ${extension.connected ? '' : 'disabled'}>CONNECT THIS PROFILE TO MY PC</button><button class="button secondary" data-action="device-key">USE A DEVICE KEY MANUALLY</button>`}<p class="helper">Only completed focus totals and activity-checked minutes go online. Website targets, app names, browser history, notes, and flashcards stay on your PC.</p><button class="button secondary" data-action="revoke-devices">REVOKE DEVICE KEYS</button></section><section class="plate"><div class="eyebrow">MOBILE STATUS</div><h2>NO FALSE CLAIMS.</h2><p class="muted">STRONGROOM has no mobile app yet. A web page cannot tell if you are using another mobile app. Mobile time is not accepted for the shared leaderboard until a mobile app with its own activity checks exists.</p><div class="notice">Windows activity is an estimate too. If you study on paper while the PC is idle, your local session remains valid but those minutes stay off the public score.</div></section></div>`;
 }
 function renderProfile() {
   return `<div class="screen-head"><div><div class="eyebrow">06 / YOUR ACCOUNT</div><h1>PROFILE.</h1></div><span class="serial">${esc(state.user.role).toUpperCase()} PROFILE</span></div><div class="grid two"><section class="plate"><div class="eyebrow">PUBLIC IDENTITY</div><h2>YOUR SETTINGS.</h2><form id="profile-form"><label class="field"><span class="label">DISPLAY NAME</span><input class="input" name="handle" maxlength="24" value="${esc(state.user.handle)}"></label><label class="checkrow"><input type="checkbox" name="leaderboard" ${state.user.leaderboard ? 'checked' : ''} ${state.user.role !== 'student' || (state.user.minor && !state.user.guardianApproved) ? 'disabled' : ''}>Show my name on the leaderboard</label><p class="helper">Public placement is off until you choose it. Under-18 profiles require a linked parent before joining.</p><button class="button" type="submit">SAVE PROFILE</button></form></section><section class="plate"><div class="eyebrow">PRIVACY READOUT</div><h2>YOU CONTROL THE LINK.</h2><p>Profile access uses a private recovery code. Your parents can see summary stats only after you give them a short-lived link code.</p><div class="notice">This version does not verify parental identity or prove a person is studying. Keep your recovery and device keys private.</div><div class="actions"><button class="button secondary" data-action="logout">SIGN OUT</button></div><form id="delete-form"><label class="field"><span class="label">DELETE CLOUD PROFILE</span><input class="input" name="recoveryKey" required autocomplete="off" placeholder="Enter recovery code to delete"></label><button class="button danger" type="submit">DELETE PROFILE AND CLOUD DATA</button></form></section></div>`;
@@ -102,13 +132,15 @@ async function boot() {
   catch { state.ranks = [['Bronze',0],['Copper',300],['Iron',900],['Steel',1800],['Titanium',3600],['Vanadium',6000],['Tungsten',9600],['Chromium',14400]].map(([name,minutes])=>({name,minutes})); }
   await refreshAccount(); render();
   poll = setInterval(() => { if (document.visibilityState === 'visible') void loadChat(); }, 10000);
+  void refreshExtension();
+  setInterval(() => { if (state.tab === 'Connect' && document.visibilityState === 'visible') void refreshExtension(); }, 10000);
 }
 
 root.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
   try {
-    if (button.dataset.tab) { state.tab = button.dataset.tab; await refreshTab(); return; }
+    if (button.dataset.tab) { state.tab = button.dataset.tab; await refreshTab(); if (state.tab === 'Connect') void refreshExtension(); return; }
     if (button.dataset.room) { state.room = button.dataset.room; await loadChat(); render(); return; }
     switch (button.dataset.action) {
       case 'theme': state.light = !state.light; localStorage.setItem('sr-site-light', state.light ? '1' : '0'); render(); break;
@@ -120,6 +152,20 @@ root.addEventListener('click', async event => {
       case 'copy-key': await navigator.clipboard.writeText(state.modal?.key || ''); notice('Copied. Keep the code private.'); break;
       case 'create-invite': state.invite = (await api('/api/parent/invite', { method: 'POST', body: {} })).code; render(); break;
       case 'device-key': modal('DEVICE KEY', 'Copy this key into STRONGROOM Settings → Cloud Profile. It will not be shown again.', (await api('/api/device/new', { method: 'POST', body: {} })).deviceKey); break;
+      case 'check-extension': await refreshExtension(); notice(state.extension.available ? state.extension.connected ? 'Chrome and the Windows app are connected.' : 'Extension found. Connect it to the Windows app.' : 'Extension not detected. Install it from Strongroom, then reload this page.'); break;
+      case 'open-extension': await extensionRequest('open-extension'); break;
+      case 'connect-device': {
+        if (!state.extension.connected) { notice('Connect the extension to the Windows app first.', true); break; }
+        const { deviceKey } = await api('/api/device/new', { method: 'POST', body: {} });
+        try {
+          const result = await extensionRequest('connect-profile', { deviceKey }, 50000);
+          if (!result.connectedProfile) throw new Error(result.error || 'Windows app did not approve the profile.');
+          notice('Profile connected. Completed focus totals will sync from the Windows app.');
+        } catch (failure) {
+          modal('DEVICE KEY', `${failure.message} You can paste this key into Strongroom Settings → Cloud Profile.`, deviceKey);
+        }
+        break;
+      }
       case 'revoke-devices': if (confirm('Revoke all Windows device keys for this profile?')) { await api('/api/device/revoke', { method: 'POST', body: {} }); notice('Device keys revoked.'); } break;
       case 'logout': await api('/api/auth/logout', { method: 'POST', body: {} }); state.user = null; render(); break;
       case 'report': await api('/api/chat/report', { method: 'POST', body: { messageId: button.dataset.id, reason: 'unsafe' } }); notice('Message reported.'); break;

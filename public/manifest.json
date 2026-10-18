@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "STRONGROOM — Study Lockdown",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minimum_chrome_version": "116",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "description": "Local study sessions with real website blocking and browser focus insights.",
@@ -11,6 +11,7 @@
   "action": { "default_title": "Open STRONGROOM", "default_icon": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" } },
   "options_ui": { "page": "index.html", "open_in_tab": true },
   "content_scripts": [
-    { "matches": ["*://*.youtube.com/*", "*://*.instagram.com/*"], "js": ["content.js"], "run_at": "document_start" }
+    { "matches": ["*://*.youtube.com/*", "*://*.instagram.com/*"], "js": ["content.js"], "run_at": "document_start" },
+    { "matches": ["https://strongroom-community.mr-sharmaji-personal.workers.dev/*", "http://127.0.0.1:8791/*"], "js": ["siteBridge.js"], "run_at": "document_idle" }
   ]
 }

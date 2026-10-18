@@ -11,7 +11,7 @@ import { checkWindowsConnection } from '../services/loopback';
 import { Analytics } from '../screens/Analytics';
 import { generateFlashcards, localAIAvailability } from '../services/localAI';
 import { desktopHost } from '../services/desktop';
-import { cleanCloudUrl, emptyCloudConfig, loadCloudConfig, saveCloudConfig, syncCloudReceipts } from '../services/cloud';
+import { cleanCloudUrl, defaultCloudUrl, emptyCloudConfig, loadCloudConfig, saveCloudConfig, syncCloudReceipts } from '../services/cloud';
 import { rankForMinutes, ranks } from '../state/ranks';
 import type { CloudConfig } from '../services/cloud';
 import { sound } from '../services/audio';
@@ -113,6 +113,17 @@ function App() {
       if (message.type === 'desktop-preferences') setDesktopPreferences(message.settings);
       if (message.type === 'bridge-status') setBridgeConnected(message.connected);
       if (message.type === 'pairing-code') setPairingCode(message.code);
+      if (message.type === 'cloud-profile-request') {
+        const url = cleanCloudUrl(message.url);
+        const accepted = url === defaultCloudUrl && /^[A-Za-z0-9_-]{40,50}$/.test(message.deviceKey);
+        if (accepted) {
+          const config = { url, deviceKey: message.deviceKey, enabled: true };
+          saveCloudConfig(config);
+          setCloudConfig(config);
+          setCloudStatus('CLOUD PROFILE CONNECTED');
+        }
+        desktop.confirmCloudProfile(message.requestId, accepted);
+      }
       if (message.type === 'app-blocked') {
         dispatch({ type: 'appBlocked', name: message.event.name, at: message.event.at });
         if (stateRef.current.session) { setInterceptTarget(message.event.name); setScreen('intercept'); }

@@ -7,6 +7,7 @@ export type DesktopMessage =
   | { type: 'desktop-preferences'; settings: DesktopPreferences }
   | { type: 'bridge-status'; connected: boolean }
   | { type: 'pairing-code'; code: string }
+  | { type: 'cloud-profile-request'; requestId: string; url: string; deviceKey: string }
   | { type: 'apps'; apps: DesktopAppCandidate[] }
   | { type: 'chosen-app'; app: DesktopAppCandidate }
   | { type: 'app-error'; message: string }
@@ -34,6 +35,7 @@ declare global {
       openExtensionFolder: () => void;
       openChromeExtensions: () => void;
       regeneratePairingCode: () => void;
+      confirmCloudProfile: (requestId: string, accepted: boolean) => void;
       setStartupEnabled: (enabled: boolean) => void;
       setStartupPrompted: () => void;
       setBackgroundOnClose: (enabled: boolean) => void;

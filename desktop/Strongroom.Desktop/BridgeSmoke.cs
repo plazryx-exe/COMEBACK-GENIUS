@@ -86,6 +86,22 @@ internal static class BridgeSmoke
                 throw new Exception("State broadcast was missing.");
             if (bridge.StateJson != state) throw new Exception("State was not saved.");
 
+            var cloudKey = new string('A', 44);
+            bridge.CloudProfileRequested += (id, url, key) =>
+            {
+                if (url != "https://strongroom-community.mr-sharmaji-personal.workers.dev" || key != cloudKey)
+                    throw new Exception("Cloud request was changed in transit.");
+                bridge.CompleteCloudProfile(id, true);
+            };
+            var cloudMessage = JsonSerializer.Serialize(new
+            {
+                type = "cloud-profile-request", requestId = "bridge-smoke-profile",
+                siteUrl = "https://strongroom-community.mr-sharmaji-personal.workers.dev", deviceKey = cloudKey
+            });
+            await socket.SendAsync(Encoding.UTF8.GetBytes(cloudMessage), WebSocketMessageType.Text, true, CancellationToken.None);
+            if (!(await ReceiveAsync(socket)).Contains("\"accepted\":true"))
+                throw new Exception("Cloud profile approval did not return to the extension.");
+
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
             var active = JsonSerializer.Serialize(new
             {
