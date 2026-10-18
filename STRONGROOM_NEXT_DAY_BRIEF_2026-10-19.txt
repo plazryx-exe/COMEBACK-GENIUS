@@ -1,0 +1,25 @@
+STRONGROOM — NEXT-DAY BRIEF
+Prepared 18 October 2026 for work on 19 October 2026
+
+MAIN ISSUE
+After installing Strongroom with Setup, the Windows app worked but Chrome did not connect. Reproduce this with the installed copy before changing the connection code. The cause is not yet known.
+
+CURRENT SETUP
+- Setup already contains the extension files in %LOCALAPPDATA%\Programs\Strongroom\web. It does not install or enable them in Chrome.
+- Today the user must choose Chrome > Extensions > Developer mode > Load unpacked, select that web folder, then enter a six-digit code from Strongroom's Browser screen.
+- The extension connects only to the local Windows app at 127.0.0.1:35327. The community website is separate and should not relay local browser rules or pairing tokens.
+
+DECISION FOR TOMORROW
+Prefer an official Chrome Web Store listing with an Install Extension button inside Strongroom. Keep the bundled extension as a clearly labelled manual fallback. A Windows setup EXE cannot silently install a locally hosted Chrome extension for ordinary users; Chrome requires a Web Store distribution path and user confirmation. GitHub or Cloudflare can host downloads, release notes and instructions, but do not replace the Web Store installation flow for public Windows Chrome users. Web Store publication requires a developer account, its registration fee, a listing/privacy declaration and review. Do not submit or publish without the user's final approval.
+
+CODEX PROMPT FOR 19 OCTOBER 2026
+Work in C:\Dev\COMEBACK GENIUS. Fix the installed Strongroom app's broken Chrome connection and make browser setup fully GUI based. First reproduce with a clean Setup installation, inspect the extension service worker and the local bridge, and identify the actual failure. Check extension presence, localhost port 35327, pairing response, token storage, origin handling, reconnect after app/Chrome restart, and website rule activation. Preserve local-only pairing and privacy.
+
+Replace the confusing setup instructions with a guided Browser screen: Install Extension, Open Extension, Connect, Test Blocking. Show precise states (not installed, app offline, code rejected, connecting, connected, rules active) and a useful repair action for each. Pair with an easy in-app approval or short code; never require the user to run commands or copy file paths. Make installed-path upgrades and extension reloads reliable. Prepare a separate Web Store-ready extension package, icon, screenshots, description and privacy disclosure; present it for approval before any submission. Keep a bundled manual fallback in Setup. Do not use Cloudflare as the local connection bridge.
+
+Test the installed EXE and Chrome extension together, including first install, restart, update, blocked-site attempt during a seal, and recovery from disconnection. Run the existing build and extension checks. Rebuild Setup only after tests pass. Report the root cause, what changed, what remains for Web Store publication, and the exact GUI steps a new user takes.
+
+OFFICIAL REFERENCES
+Chrome Web Store registration: https://developer.chrome.com/docs/webstore/register/
+Publishing and review: https://developer.chrome.com/docs/webstore/publish
+Windows extension distribution limits: https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions

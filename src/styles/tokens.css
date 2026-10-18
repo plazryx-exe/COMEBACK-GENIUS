@@ -1,0 +1,41 @@
+:root {
+  font-family: 'IBM Plex Sans', sans-serif;
+  color-scheme: dark;
+  background: #101214;
+}
+
+.theme-dark {
+  --chassis: #15171a;
+  --panel: #1d2024;
+  --panel-raised: #262a30;
+  --bezel: #0b0c0e;
+  --engrave: #9ba1a9;
+  --text: #e8e6e1;
+  --amber: #ffb020;
+  --amber-dim: #5a3f0b;
+  --signal: #ff4d2e;
+  --ok: #7be0a4;
+  --line: #3a3f46;
+  --well-line: #050607;
+  --paper: #e7e3d8;
+  --shadow: rgba(0,0,0,.55);
+  color-scheme: dark;
+}
+
+.theme-light {
+  --chassis: #d9d6ce;
+  --panel: #e8e5dd;
+  --panel-raised: #f2f0ea;
+  --bezel: #c4c0b6;
+  --engrave: #62666d;
+  --text: #1b1b1b;
+  --amber: #985800;
+  --amber-dim: #a99574;
+  --signal: #bd2d16;
+  --ok: #237c54;
+  --line: #b7b3a9;
+  --well-line: #aaa69d;
+  --paper: #fffdf7;
+  --shadow: rgba(40,36,29,.25);
+  color-scheme: light;
+}

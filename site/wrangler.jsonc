@@ -1,0 +1,16 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "strongroom-community",
+  "main": "./worker.js",
+  "compatibility_date": "2026-10-17",
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "strongroom-community", "database_id": "d5604701-350f-49ab-9607-c0028bfb84b9" }
+  ]
+}
